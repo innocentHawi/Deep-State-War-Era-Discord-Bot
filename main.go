@@ -38,8 +38,12 @@ func main() {
 	//discordgo.IntentsGuilds - allows  bot to know when it joins/leaves a server, when channels are created or deleted, and when roles are updated.
 	//discordgo.IntentsGuildMembers -  requests events related to server members.
 
-	session.AddHandler(onReady) //pass the onReady function to the session
-	session.AddHandler(onInteraction)
+	welcomeOnly := os.Getenv("DISCORD_WELCOME_ONLY") == "1" //if set to 1, the bot will only send welcome messages and not respond to slash commands
+	session.AddHandler(onReady)                             //pass the onReady function to the session
+	if !welcomeOnly {
+		//registers an event handler that triggers automatically whenever a user runs a slash command
+		session.AddHandler(onInteraction)
+	}
 
 	//load the welcome rotation from the welcome-media folder
 	rotation := loadWelcomeRotation("welcome-media")
@@ -58,26 +62,28 @@ func main() {
 		}
 	}()
 
-	commands := []*discordgo.ApplicationCommand{
-		{
-			Name:        "enlist",
-			Description: "Welcome to the Republic of Kenya - WarEra!",
-		},
-		{
-			Name:        "briefing",
-			Description: "Read the latest Kenya briefing",
-		},
-	}
-
-	//registers each one
-	for _, command := range commands {
-		_, err := session.ApplicationCommandCreate(session.State.User.ID, guildID, command)
-		if err != nil {
-			log.Printf("Could not register /%s: %v", command.Name, err)
-			return
+	if !welcomeOnly {
+		commands := []*discordgo.ApplicationCommand{
+			{
+				Name:        "enlist",
+				Description: "Welcome to the Republic of Kenya - WarEra!",
+			},
+			{
+				Name:        "briefing",
+				Description: "Read the latest Kenya briefing",
+			},
 		}
 
-		log.Printf("Registered /%s in the test server", command.Name)
+		//registers each one
+		for _, command := range commands {
+			_, err := session.ApplicationCommandCreate(session.State.User.ID, guildID, command)
+			if err != nil {
+				log.Printf("Could not register /%s: %v", command.Name, err)
+				return
+			}
+
+			log.Printf("Registered /%s in the test server", command.Name)
+		}
 	}
 
 	stop := make(chan os.Signal, 1)
