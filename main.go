@@ -6,6 +6,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 
 	"github.com/bwmarrin/discordgo"
@@ -40,9 +41,11 @@ func main() {
 	session.AddHandler(onReady) //pass the onReady function to the session
 	session.AddHandler(onInteraction)
 
+	//load the welcome rotation from the welcome-media folder
+	rotation := loadWelcomeRotation("welcome-media")
 	//registers an event handler that triggers automatically whenever a new user joins the Discord server (guild)
 	session.AddHandler(func(s *discordgo.Session, event *discordgo.GuildMemberAdd) {
-		onMemberJoin(s, event, guildID, lobbyChannelID)
+		onMemberJoin(s, event, guildID, lobbyChannelID, rotation)
 	})
 
 	if err := session.Open(); err != nil { //connect to Discord session
@@ -136,6 +139,7 @@ func onMemberJoin(
 	event *discordgo.GuildMemberAdd,
 	guildID string,
 	lobbyChannelID string,
+	rotation *welcomeRotation,
 ) {
 	//limits welcomes to the configured server and skips bot accounts
 	if event.GuildID != guildID || event.User.Bot {
@@ -160,21 +164,30 @@ func onMemberJoin(
 		Content: message,
 	}
 
-	gifData, err := os.ReadFile("welcome.gif")
-	if err == nil {
-		welcome.Files = []*discordgo.File{
-			{
-				Name:        "welcome.gif",
-				ContentType: "image/gif",
-				Reader:      bytes.NewReader(gifData),
-			},
-		}
+	//selects the next welcome media file from the rotation and reads it into memory
+	mediaPath := rotation.next()
+	media, err := os.ReadFile(mediaPath)
+	if err != nil && mediaPath != "welcome.png" {
+		log.Printf("Could not read %s, trying welcome.png: %v", mediaPath, err)
+		mediaPath = "welcome.png"
+		media, err = os.ReadFile(mediaPath)
+	}
 
+	if err != nil {
+		log.Printf("Could not read %s: %v", mediaPath, err)
+	} else if strings.EqualFold(filepath.Ext(mediaPath), ".gif") {
 		footerText := event.Member.DisplayName()
 		if count > 0 {
 			footerText += fmt.Sprintf(" · Member #%d", count)
 		}
 
+		welcome.Files = []*discordgo.File{
+			{
+				Name:        "welcome.gif",
+				ContentType: "image/gif",
+				Reader:      bytes.NewReader(media),
+			},
+		}
 		welcome.Embeds = []*discordgo.MessageEmbed{
 			{
 				Image: &discordgo.MessageEmbedImage{
@@ -187,25 +200,18 @@ func onMemberJoin(
 			},
 		}
 	} else {
-		log.Printf("Could not read welcome.gif, trying welcome.png: %v", err)
-
-		background, err := os.ReadFile("welcome.png")
+		card, err := renderWelcomeCard(media, event.Member, count)
 		if err != nil {
-			log.Printf("Could not read welcome.png: %v", err)
-		} else {
-			card, err := renderWelcomeCard(background, event.Member, count)
-			if err != nil {
-				log.Printf("Could not render welcome card: %v", err)
-				card = background
-			}
+			log.Printf("Could not render welcome card: %v", err)
+			card = media
+		}
 
-			welcome.Files = []*discordgo.File{
-				{
-					Name:        "welcome.png",
-					ContentType: "image/png",
-					Reader:      bytes.NewReader(card),
-				},
-			}
+		welcome.Files = []*discordgo.File{
+			{
+				Name:        "welcome.png",
+				ContentType: "image/png",
+				Reader:      bytes.NewReader(card),
+			},
 		}
 	}
 
