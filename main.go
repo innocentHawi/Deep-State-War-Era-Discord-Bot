@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"log"
 	"os"
@@ -21,19 +22,38 @@ func main() {
 		log.Fatal("Set DISCORD_SERVER_ID to your test server ID")
 	}
 
+	//read the lobby channel ID
+	lobbyChannelID := os.Getenv("DISCORD_LOBBY_CHANNEL_ID")
+	if lobbyChannelID == "" {
+		log.Fatal("Set DISCORD_LOBBY_CHANNEL_ID to your test lobby channel ID")
+	}
+
 	session, err := discordgo.New("Bot " + token) //prepare session
 	if err != nil {
 		log.Fatalf("Could not create Discord session: %v", err)
 	}
 
-	session.Identify.Intents = discordgo.IntentsGuilds
+	session.Identify.Intents = discordgo.IntentsGuilds | discordgo.IntentsGuildMembers //we combine the two event subscriptions
+	//discordgo.IntentsGuilds - allows  bot to know when it joins/leaves a server, when channels are created or deleted, and when roles are updated.
+	//discordgo.IntentsGuildMembers -  requests events related to server members.
+
 	session.AddHandler(onReady) //pass the onReady function to the session
 	session.AddHandler(onInteraction)
+
+	//registers an event handler that triggers automatically whenever a new user joins the Discord server (guild)
+	session.AddHandler(func(s *discordgo.Session, event *discordgo.GuildMemberAdd) {
+		onMemberJoin(s, event, guildID, lobbyChannelID)
+	})
 
 	if err := session.Open(); err != nil { //connect to Discord session
 		log.Fatalf("Could not connect to Discord: %v", err)
 	}
-	defer session.Close() //close the session when main returns
+	//close the session when main returns
+	defer func() {
+		if err := session.Close(); err != nil {
+			log.Printf("Could not close Discord session: %v", err)
+		}
+	}()
 
 	commands := []*discordgo.ApplicationCommand{
 		{
@@ -109,4 +129,127 @@ func onInteraction(session *discordgo.Session, event *discordgo.InteractionCreat
 	if err != nil {
 		log.Printf("Could not respond to /%s: %v", commandName, err)
 	}
+}
+
+func onMemberJoin(
+	session *discordgo.Session,
+	event *discordgo.GuildMemberAdd,
+	guildID string,
+	lobbyChannelID string,
+) {
+	//limits welcomes to the configured server and skips bot accounts
+	if event.GuildID != guildID || event.User.Bot {
+		return
+	}
+
+	message := fmt.Sprintf(
+		"Welcome <@%s> to the **Republic of Kenya - WarEra**! 🇰🇪",
+		event.User.ID,
+	)
+
+	//count server members using the functions countServerMembers and ordinal
+	count, err := countServerMembers(session, guildID)
+	if err != nil {
+		log.Printf("Could not count server members: %v", err)
+	} else if count > 0 {
+		message += fmt.Sprintf("\nYou're our **%s member**!", ordinal(count))
+	}
+
+	//sending content and file
+	welcome := &discordgo.MessageSend{
+		Content: message,
+	}
+
+	gifData, err := os.ReadFile("welcome.gif")
+	if err == nil {
+		welcome.Files = []*discordgo.File{
+			{
+				Name:        "welcome.gif",
+				ContentType: "image/gif",
+				Reader:      bytes.NewReader(gifData),
+			},
+		}
+
+		footerText := event.Member.DisplayName()
+		if count > 0 {
+			footerText += fmt.Sprintf(" · Member #%d", count)
+		}
+
+		welcome.Embeds = []*discordgo.MessageEmbed{
+			{
+				Image: &discordgo.MessageEmbedImage{
+					URL: "attachment://welcome.gif",
+				},
+				Footer: &discordgo.MessageEmbedFooter{
+					Text:    footerText,
+					IconURL: event.Member.AvatarURL("64"),
+				},
+			},
+		}
+	} else {
+		log.Printf("Could not read welcome.gif, trying welcome.png: %v", err)
+
+		background, err := os.ReadFile("welcome.png")
+		if err != nil {
+			log.Printf("Could not read welcome.png: %v", err)
+		} else {
+			card, err := renderWelcomeCard(background, event.Member, count)
+			if err != nil {
+				log.Printf("Could not render welcome card: %v", err)
+				card = background
+			}
+
+			welcome.Files = []*discordgo.File{
+				{
+					Name:        "welcome.png",
+					ContentType: "image/png",
+					Reader:      bytes.NewReader(card),
+				},
+			}
+		}
+	}
+
+	//ChannelMessageSendComplex sends both Content and Files together
+	if _, err := session.ChannelMessageSendComplex(lobbyChannelID, welcome); err != nil {
+		log.Printf("Could not send lobby welcome: %v", err)
+	}
+}
+
+// function to count server members
+func countServerMembers(session *discordgo.Session, guildID string) (int, error) {
+	const pageSize = 1000
+	count := 0
+	after := ""
+
+	for {
+		members, err := session.GuildMembers(guildID, after, pageSize)
+		if err != nil {
+			return 0, err
+		}
+
+		count += len(members)
+		if len(members) < pageSize {
+			return count, nil
+		}
+
+		after = members[len(members)-1].User.ID
+	}
+}
+
+func ordinal(n int) string {
+	suffix := "th"
+
+	lastTwoDigits := n % 100
+	if lastTwoDigits < 11 || lastTwoDigits > 13 {
+		switch n % 10 {
+		case 1:
+			suffix = "st"
+		case 2:
+			suffix = "nd"
+		case 3:
+			suffix = "rd"
+		}
+	}
+
+	return fmt.Sprintf("%d%s", n, suffix)
 }
