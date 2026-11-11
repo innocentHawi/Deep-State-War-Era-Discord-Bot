@@ -1,59 +1,78 @@
 # Deep State
 
-Deep State is a Go Discord bot for the Kenyan War Era community. It welcomes new members in the Discord lobby with personalized artwork. The first v1.0 deployment ran from `main` on Northflank on 10 November 2026.
+Deep State is a Go Discord bot for the Kenyan War Era community. It welcomes new members with personalized artwork and can post a Book of Kenya message when a member leaves.
 
-> The behavior below comes from local `main` at `6352fb1fd4f51219e3b137ee80983bdbc2bb2fba`. Verify the deployed commit and runtime settings in Northflank when checking production behavior.
+**v1.1 Departure** passed local testing. The departure update was pushed to `dev/v1.1`. The first v1.0 deployment ran from `main` on Northflank. Verify the running commit in Northflank before assuming production has the departure feature.
 
 ## Features
 
 | Feature | Behavior |
 | --- | --- |
-| Lobby welcome | Mentions each non-bot member who joins the configured server. Includes their ordinal member count when counting succeeds. The count includes bot accounts. |
-| Welcome artwork | Scans `welcome-media/` at startup and uses each PNG or GIF once per shuffled round. GIFs stay animated and PNGs become personalized cards. If rotation artwork is unavailable, the bot tries `welcome.png` and can fall back to a text-only welcome. |
-| `/enlist` | Sends the Kenya–WarEra welcome text in a reply visible to the caller. |
-| `/briefing` | Reads `briefing.txt` on each invocation and replies privately. It reports an unreadable file as unavailable and an empty file as having no briefing. |
-
-Setting `DISCORD_WELCOME_ONLY=1` keeps join welcomes active and disables command registration and handling. Previously registered commands may still appear in Discord without responding.
+| Lobby welcome | Mentions a non-bot member who joins the configured server and includes their ordinal member count when available. |
+| Welcome artwork | Scans `welcome-media/` at startup and uses each PNG or GIF once per shuffled round. It falls back to `welcome.png` or a text-only welcome when needed. |
+| Departure notice | Posts in the configured departure channel when a non-bot member leaves. It names the member without pinging them and includes the remaining member count when available. |
+| Departure artwork | Attaches an animated GIF. If the file is unavailable, the notice goes out as text. |
 
 ## Run locally
 
-1. Install Git and a Go toolchain compatible with the Go 1.27.2 version declared in [go.mod](go.mod). Clone the repository and open its root directory.
+Use a Go toolchain compatible with Go 1.27.2, as declared in [go.mod](go.mod). Clone the repository or open your existing checkout. Run the commands from the repository root on the branch you want to test.
 
-   ```sh
-   git clone https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot.git
-   cd Deep-State-War-Era-Discord-Bot
-   ```
+```sh
+git clone https://github.com/innocentHawi/Deep-State---War-Era-Discord-Bot.git
+cd Deep-State---War-Era-Discord-Bot
+```
 
-2. Create or open a bot application in the Discord Developer Portal. Enable **Server Members Intent**, install the bot in a test server, and check its effective **View Channel**, **Send Messages**, **Attach Files**, and **Embed Links** permissions in the lobby.
-3. Set these environment variables in the shell that will run the bot. Use the Discord bot token as a secret.
+Enable **Server Members Intent** in the Discord Developer Portal and install the bot in a test server. Check effective **View Channel**, **Send Messages**, **Attach Files**, and **Embed Links** permissions in the lobby and the departure channel if they are separate.
 
-   | Variable | Required | Purpose |
-   | --- | --- | --- |
-   | `DISCORD_BOT_TOKEN` | Yes | Token for the installed bot. |
-   | `DISCORD_SERVER_ID` | Yes | Server for welcomes and command registration. |
-   | `DISCORD_LOBBY_CHANNEL_ID` | Yes | Channel that receives join welcomes. |
-   | `DISCORD_WELCOME_ONLY` | Optional | Exact value `1` enables welcome-only mode. Unset or any other value enables the command path. |
+| Variable | Required | Purpose |
+| --- | --- | --- |
+| `DISCORD_BOT_TOKEN` | Yes | Token for the installed Discord bot. |
+| `DISCORD_SERVER_ID` | Yes | Server that the bot listens to. |
+| `DISCORD_LOBBY_CHANNEL_ID` | Yes | Channel that receives welcome posts. |
+| `DISCORD_DEPARTURE_CHANNEL_ID` | No | Channel that receives departure notices. An unset or empty value disables them. Use the lobby ID to post both there. |
+| `DISCORD_DEPARTURE_GIF_PATH` | No | Overrides the departure artwork path. The default is `departure.gif` relative to the working directory. |
 
-   All three required variables also apply in welcome-only mode.
+The examples below send departures to the test lobby. Use a different channel ID in the departure assignment to test a separate destination.
 
-4. From the repository root, run `go run .` or build and run the binary.
+### Ubuntu Bash
 
-   ```sh
-   go build -o deep-state .
-   ./deep-state
-   ```
+```bash
+(
+  read -rsp "Discord bot token: " DISCORD_BOT_TOKEN
+  printf '\n'
+  read -rp "Discord server ID: " DISCORD_SERVER_ID
+  read -rp "Discord lobby channel ID: " DISCORD_LOBBY_CHANNEL_ID
+  export DISCORD_BOT_TOKEN DISCORD_SERVER_ID DISCORD_LOBBY_CHANNEL_ID
+  export DISCORD_DEPARTURE_CHANNEL_ID="$DISCORD_LOBBY_CHANNEL_ID"
+  go run .
+)
+```
 
-   On Windows, build with `go build -o deep-state.exe .` and run `.\deep-state.exe`. Keep the working directory at the repository root so relative asset paths resolve.
+### Windows PowerShell
 
-5. Check the startup log, then join the test server with a non-bot account. Verify that one welcome with artwork appears in the configured lobby. If slash commands are enabled, try `/enlist` and `/briefing`.
+```powershell
+$env:DISCORD_SERVER_ID = Read-Host "Discord server ID"
+$env:DISCORD_LOBBY_CHANNEL_ID = Read-Host "Discord lobby channel ID"
+$env:DISCORD_DEPARTURE_CHANNEL_ID = $env:DISCORD_LOBBY_CHANNEL_ID
+$token = Read-Host "Discord bot token" -AsSecureString
+$env:DISCORD_BOT_TOKEN = [Net.NetworkCredential]::new('', $token).Password
+Remove-Variable token
+try {
+    go run .
+} finally {
+    Remove-Item Env:DISCORD_BOT_TOKEN -ErrorAction SilentlyContinue
+}
+```
+
+With a non-bot test account, join and leave the configured server. Check for one welcome in the lobby and one departure in the selected channel, with the GIF and remaining count.
 
 ## Docker and deployment
 
-The [Dockerfile](Dockerfile) builds with Go 1.27.3 and runs `/app/deep-state` from `/app` in a Debian Bookworm slim image. It packages `welcome.png` and `welcome-media/`. To serve a briefing from the container, supply a readable `/app/briefing.txt` at deployment time.
+The existing [Dockerfile](Dockerfile) builds with Go 1.27.3 and runs `/app/deep-state` from `/app` in a Debian Bookworm slim image. Before deploying Departure, verify that the release image includes a readable `/app/departure.gif` or that the configured path points to a readable mounted GIF.
 
-Before deploying from `main`, record the Northflank build commit, check the runtime variables and command mode, and verify the replica count. Use one running instance for the welcome flow because each process handles join events independently. Keep v1.1 changes on `dev/v1.1` until they are ready to merge and deploy.
+In Northflank, verify the build commit, destination IDs, and replica count. Use one bot instance per server to avoid duplicate event handling. An HTTP `403` with Discord error `50013` points to missing permissions. Check channel overrides in the destination that failed, then repeat the corresponding join or leave test.
 
-An HTTP `403` with Discord error `50013` points to missing permissions. Check the bot’s effective permissions in the lobby, including channel overrides, then test a fresh join.
+The v1.1 cleanup calls for retiring `/enlist`, `/briefing`, and `DISCORD_WELCOME_ONLY`. Confirm the cleanup is in the release commit. If old commands remain visible after rollout, check their guild registrations in Discord.
 
 ## References
 
