@@ -37,13 +37,7 @@ func main() {
 	session.Identify.Intents = discordgo.IntentsGuilds | discordgo.IntentsGuildMembers //we combine the two event subscriptions
 	//discordgo.IntentsGuilds - allows  bot to know when it joins/leaves a server, when channels are created or deleted, and when roles are updated.
 	//discordgo.IntentsGuildMembers -  requests events related to server members.
-
-	welcomeOnly := os.Getenv("DISCORD_WELCOME_ONLY") == "1" //if set to 1, the bot will only send welcome messages and not respond to slash commands
-	session.AddHandler(onReady)                             //pass the onReady function to the session
-	if !welcomeOnly {
-		//registers an event handler that triggers automatically whenever a user runs a slash command
-		session.AddHandler(onInteraction)
-	}
+	session.AddHandler(onReady) //pass the onReady function to the session
 
 	//load the welcome rotation from the welcome-media folder
 	rotation := loadWelcomeRotation("welcome-media")
@@ -52,7 +46,27 @@ func main() {
 		onMemberJoin(s, event, guildID, lobbyChannelID, rotation)
 	})
 
-	if err := session.Open(); err != nil { //connect to Discord session
+	//register the departure handler
+	departureChannelID := os.Getenv("DISCORD_DEPARTURE_CHANNEL_ID")
+	if departureChannelID != "" {
+		gifPath := os.Getenv("DISCORD_DEPARTURE_GIF_PATH")
+		if gifPath == "" {
+			gifPath = "departure.gif"
+		}
+
+		departureGIF, err := os.ReadFile(gifPath)
+		if err != nil {
+			log.Printf("Could not read departure GIF %q: %v", gifPath, err)
+			departureGIF = nil
+		}
+
+		session.AddHandler(func(s *discordgo.Session, event *discordgo.GuildMemberRemove) {
+			onMemberLeave(s, event, guildID, departureChannelID, departureGIF)
+		})
+	}
+
+	//connect to Discord session
+	if err := session.Open(); err != nil {
 		log.Fatalf("Could not connect to Discord: %v", err)
 	}
 	//close the session when main returns
@@ -61,30 +75,6 @@ func main() {
 			log.Printf("Could not close Discord session: %v", err)
 		}
 	}()
-
-	if !welcomeOnly {
-		commands := []*discordgo.ApplicationCommand{
-			{
-				Name:        "enlist",
-				Description: "Welcome to the Republic of Kenya - WarEra!",
-			},
-			{
-				Name:        "briefing",
-				Description: "Read the latest Kenya briefing",
-			},
-		}
-
-		//registers each one
-		for _, command := range commands {
-			_, err := session.ApplicationCommandCreate(session.State.User.ID, guildID, command)
-			if err != nil {
-				log.Printf("Could not register /%s: %v", command.Name, err)
-				return
-			}
-
-			log.Printf("Registered /%s in the test server", command.Name)
-		}
-	}
 
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt)
@@ -140,6 +130,7 @@ func onInteraction(session *discordgo.Session, event *discordgo.InteractionCreat
 	}
 }
 
+// even -> member join
 func onMemberJoin(
 	session *discordgo.Session,
 	event *discordgo.GuildMemberAdd,
@@ -224,6 +215,48 @@ func onMemberJoin(
 	//ChannelMessageSendComplex sends both Content and Files together
 	if _, err := session.ChannelMessageSendComplex(lobbyChannelID, welcome); err != nil {
 		log.Printf("Could not send lobby welcome: %v", err)
+	}
+}
+
+// event -> member leaves
+func onMemberLeave(
+	session *discordgo.Session,
+	event *discordgo.GuildMemberRemove,
+	guildID string,
+	departureChannelID string,
+	departureGIF []byte,
+) {
+	//limits welcomes to the configured server and skips bot accounts
+	if event.GuildID != guildID || event.User.Bot {
+		return
+	}
+
+	message := fmt.Sprintf("**%s ameondoka kwa rada.**", event.User.DisplayName())
+
+	count, err := countServerMembers(session, guildID)
+	if err != nil {
+		log.Printf("Could not count members after departure: %v", err)
+	} else {
+		message += fmt.Sprintf("\nRende imebaki watu **%d**.", count)
+	}
+
+	departure := &discordgo.MessageSend{
+		Content:         message,
+		AllowedMentions: &discordgo.MessageAllowedMentions{},
+	}
+
+	if len(departureGIF) > 0 {
+		departure.Files = []*discordgo.File{
+			{
+				Name:        "departure.gif",
+				ContentType: "image/gif",
+				Reader:      bytes.NewReader(departureGIF),
+			},
+		}
+	}
+
+	if _, err := session.ChannelMessageSendComplex(departureChannelID, departure); err != nil {
+		log.Printf("Could not send departure message: %v", err)
 	}
 }
 
