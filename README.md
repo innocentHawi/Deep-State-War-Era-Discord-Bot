@@ -2,7 +2,7 @@
 
 Deep State is a Go Discord bot for the Kenyan War Era community. It welcomes new members with personalized artwork and can post a Book of Kenya message when a member leaves.
 
-**v1.1 Departure** passed local testing. The departure update was pushed to `dev/v1.1`. The first v1.0 deployment ran from `main` on Northflank. Welcome and departure text configuration passed testing in Discord. The Get Verified welcome button and Reception prompt were confirmed in the Discord test server. The Northflank v1.1 rollout still needs production verification.
+**v1.1 went live on Northflank on 15 November 2026.** [PR #2](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/pull/2) merged `dev/v1.1` into `main` at [`a3a77c5`](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/commit/a3a77c51f83a0edb0a2f2f7e51f7d8844c03fe21). The animated departure GIF was confirmed on the live Discord server. Text editing and the Get Verified welcome post passed test-server checks. Production ticket opening and template persistence across redeploys still need verification.
 
 ## Features
 
@@ -20,8 +20,8 @@ Deep State is a Go Discord bot for the Kenyan War Era community. It welcomes new
 Use a Go toolchain compatible with Go 1.27.2, as declared in [go.mod](go.mod). Clone the repository or open your existing checkout. Run the commands from the repository root on the branch you want to test.
 
 ```sh
-git clone https://github.com/innocentHawi/Deep-State---War-Era-Discord-Bot.git
-cd Deep-State---War-Era-Discord-Bot
+git clone https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot.git
+cd Deep-State-War-Era-Discord-Bot
 ```
 
 Enable **Server Members Intent** in the Discord Developer Portal and install the bot in a test server. Check effective **View Channel**, **Send Messages**, **Attach Files**, and **Embed Links** permissions in the lobby and the departure channel if they are separate.
@@ -106,20 +106,25 @@ The bot applies edits immediately and saves each server’s templates in `messag
 
 ## Docker and deployment
 
-The existing [Dockerfile](Dockerfile) builds with Go 1.27.3 and runs `/app/deep-state` from `/app` in a Debian Bookworm slim image. Before deploying Departure, verify that the release image includes a readable `/app/departure.gif` or that the configured path points to a readable mounted GIF.
+Northflank’s `deep-state` combined service tracks `main` with CI and CD enabled. A merge to `main` starts a Docker build. Northflank deploys the image after the build succeeds.
 
-In Northflank, verify the build commit, destination IDs, and replica count. Use one bot instance per server to avoid duplicate event handling. An HTTP `403` with Discord error `50013` points to missing permissions. Check channel overrides in the destination that failed, then repeat the corresponding join or leave test.
+The [Dockerfile](Dockerfile) builds with Go 1.27.3 and runs `/app/deep-state` from `/app` on Debian Bookworm slim as UID/GID `65532:65532`. It copies the welcome assets and `departure.gif` into the runtime image. It also assigns ownership of `/app` to the runtime user so the bot can save message templates.
 
-Before rolling out text editing, verify that the bot can write its template JSON and that Northflank preserves it across container replacement.
+### Deploy and check
 
-Set `DISCORD_VERIFICATION_PANEL_URL` to the production panel message link in Northflank. Use an unverified account to test the join, panel access, and ticket opening. Then test the departure notice.
+1. Confirm the intended `main` commit in Northflank’s **Builds**, then confirm the corresponding image is running and logs show `Connected as Deep State`. Use one replica.
+2. Check the server and destination channel IDs, the verification panel link, and any GIF path override in **Runtime variables**. The bot loads the GIF at startup, so restart or redeploy after changing the asset or its path.
+3. Join with an unverified test account, open a ticket from the linked Ticket Tool panel, and confirm the departure GIF and count. Run `/deepstate text help` and test a template save. If the bot posts a text-only departure, check the startup logs for `Could not read departure GIF` and confirm the runtime path.
 
-The v1.1 cleanup calls for retiring `/enlist`, `/briefing`, and `DISCORD_WELCOME_ONLY`. Confirm the cleanup is in the release commit. If old commands remain visible after rollout, check their guild registrations in Discord.
+The bot saves edits to `/app/messages-{guildID}.json` during the container’s lifetime. The Dockerfile does not copy saved template JSON into the runtime image. Back up custom wording before replacing the container until durable storage is configured and verified.
+
+v1.1 registers `/deepstate` and no longer reads `DISCORD_WELCOME_ONLY`. If `/enlist` or `/briefing` still appears, check for leftover guild command registrations. If a release breaks the bot, deploy the last known working build from Northflank’s **Builds**, restore its runtime settings, and repeat its smoke tests.
 
 ## References
 
 - [Discord Gateway and privileged intents](https://docs.discord.com/developers/events/gateway#privileged-intents)
 - [Discord permissions](https://docs.discord.com/developers/topics/permissions)
 - [Discord API error codes](https://docs.discord.com/developers/topics/opcodes-and-status-codes)
+- [Northflank CI and CD](https://northflank.com/docs/v1/application/release/manage-ci-cd)
 - [Northflank runtime variables](https://northflank.com/docs/v1/application/run/inject-runtime-variables)
 - [Northflank container logs](https://northflank.com/docs/v1/application/observe/view-logs)
