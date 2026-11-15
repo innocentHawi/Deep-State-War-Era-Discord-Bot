@@ -18,9 +18,16 @@ func main() {
 		log.Fatal("Set DISCORD_BOT_TOKEN before starting the bot")
 	}
 
+	// Select the server used for member events, saved wording, and command registration.
 	guildID := os.Getenv("DISCORD_SERVER_ID")
 	if guildID == "" {
 		log.Fatal("Set DISCORD_SERVER_ID to your test server ID")
+	}
+
+	// Load saved wording from this server's JSON file, using defaults if it does not exist.
+	textStore, err := loadMessageText("messages-" + guildID + ".json")
+	if err != nil {
+		log.Fatalf("Could not load message text: %v", err)
 	}
 
 	//read the lobby channel ID
@@ -37,22 +44,56 @@ func main() {
 	session.Identify.Intents = discordgo.IntentsGuilds | discordgo.IntentsGuildMembers //we combine the two event subscriptions
 	//discordgo.IntentsGuilds - allows  bot to know when it joins/leaves a server, when channels are created or deleted, and when roles are updated.
 	//discordgo.IntentsGuildMembers -  requests events related to server members.
-
-	welcomeOnly := os.Getenv("DISCORD_WELCOME_ONLY") == "1" //if set to 1, the bot will only send welcome messages and not respond to slash commands
-	session.AddHandler(onReady)                             //pass the onReady function to the session
-	if !welcomeOnly {
-		//registers an event handler that triggers automatically whenever a user runs a slash command
-		session.AddHandler(onInteraction)
-	}
+	// Enable the privileged Server Members Intent in the Discord Developer Portal too.
+	session.AddHandler(onReady) //pass the onReady function to the session
 
 	//load the welcome rotation from the welcome-media folder
 	rotation := loadWelcomeRotation("welcome-media")
+
+	// Read verification settings once at startup and trim surrounding whitespace.
+	verificationPanelURL := strings.TrimSpace(os.Getenv("DISCORD_VERIFICATION_PANEL_URL"))
+	verificationPrompt := strings.TrimSpace(os.Getenv("DISCORD_VERIFICATION_PROMPT"))
+	// Use the Reception instructions when no custom prompt is provided.
+	if verificationPrompt == "" {
+		verificationPrompt = "Your first stop is **Reception**. Open a verification ticket and our staff will help you get set up."
+	}
+
 	//registers an event handler that triggers automatically whenever a new user joins the Discord server (guild)
 	session.AddHandler(func(s *discordgo.Session, event *discordgo.GuildMemberAdd) {
-		onMemberJoin(s, event, guildID, lobbyChannelID, rotation)
+		// Read the latest saved welcome wording for each join.
+		onMemberJoin(s, event, guildID, lobbyChannelID, rotation, textStore.snapshot().Welcome, verificationPanelURL, verificationPrompt)
 	})
 
-	if err := session.Open(); err != nil { //connect to Discord session
+	//register the departure handler
+	departureChannelID := os.Getenv("DISCORD_DEPARTURE_CHANNEL_ID")
+	// Departure messages are enabled only when a destination channel is configured.
+	if departureChannelID != "" {
+		// Use departure.gif unless an optional environment variable overrides its path.
+		gifPath := os.Getenv("DISCORD_DEPARTURE_GIF_PATH")
+		if gifPath == "" {
+			gifPath = "departure.gif"
+		}
+
+		// Load the GIF once at startup; a read failure allows text-only departures.
+		departureGIF, err := os.ReadFile(gifPath)
+		if err != nil {
+			log.Printf("Could not read departure GIF %q: %v", gifPath, err)
+			departureGIF = nil
+		}
+
+		session.AddHandler(func(s *discordgo.Session, event *discordgo.GuildMemberRemove) {
+			// Read the latest saved departure wording for each departure.
+			onMemberLeave(s, event, guildID, departureChannelID, departureGIF, textStore.snapshot().Departure)
+		})
+	}
+
+	//register the message_text handler
+	session.AddHandler(func(s *discordgo.Session, event *discordgo.InteractionCreate) {
+		onTextEdit(s, event, guildID, textStore)
+	})
+
+	//connect to Discord session
+	if err := session.Open(); err != nil {
 		log.Fatalf("Could not connect to Discord: %v", err)
 	}
 	//close the session when main returns
@@ -62,35 +103,21 @@ func main() {
 		}
 	}()
 
-	if !welcomeOnly {
-		commands := []*discordgo.ApplicationCommand{
-			{
-				Name:        "enlist",
-				Description: "Welcome to the Republic of Kenya - WarEra!",
-			},
-			{
-				Name:        "briefing",
-				Description: "Read the latest Kenya briefing",
-			},
-		}
-
-		//registers each one
-		for _, command := range commands {
-			_, err := session.ApplicationCommandCreate(session.State.User.ID, guildID, command)
-			if err != nil {
-				log.Printf("Could not register /%s: %v", command.Name, err)
-				return
-			}
-
-			log.Printf("Registered /%s in the test server", command.Name)
-		}
+	// Register /deepstate in the configured server after connecting to Discord.
+	// A registration failure is logged while the bot continues running.
+	if _, err := session.ApplicationCommandCreate(
+		session.State.User.ID, guildID, deepStateTextCommand(),
+	); err != nil {
+		log.Printf("Could not register /deepstate: %v", err)
 	}
 
+	// Buffer the interrupt signal so Ctrl+C can trigger session cleanup on return.
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt)
-	defer signal.Stop(stop) //wait for Ctrl+C
+	defer signal.Stop(stop) // Stop forwarding signals when main returns.
 
 	log.Println("Deep State is running. Press Ctrl+C to stop.")
+	// Keep the bot running until Ctrl+C sends an interrupt.
 	<-stop
 }
 
@@ -140,34 +167,36 @@ func onInteraction(session *discordgo.Session, event *discordgo.InteractionCreat
 	}
 }
 
+// even -> member join
 func onMemberJoin(
 	session *discordgo.Session,
 	event *discordgo.GuildMemberAdd,
 	guildID string,
 	lobbyChannelID string,
 	rotation *welcomeRotation,
+	text messageText,
+	verificationPanelURL string,
+	verificationPrompt string,
 ) {
 	//limits welcomes to the configured server and skips bot accounts
 	if event.GuildID != guildID || event.User.Bot {
 		return
 	}
 
-	message := fmt.Sprintf(
-		"Welcome <@%s> to the **Republic of Kenya - WarEra**! 🇰🇪",
-		event.User.ID,
-	)
+	message := strings.ReplaceAll(text.Text, "{mention}", event.User.Mention())
 
 	//count server members using the functions countServerMembers and ordinal
 	count, err := countServerMembers(session, guildID)
 	if err != nil {
 		log.Printf("Could not count server members: %v", err)
 	} else if count > 0 {
-		message += fmt.Sprintf("\nYou're our **%s member**!", ordinal(count))
+		message += "\n" + strings.ReplaceAll(text.CountText, "{ordinal}", ordinal(count))
 	}
 
 	//sending content and file
 	welcome := &discordgo.MessageSend{
-		Content: message,
+		Content:         message,
+		AllowedMentions: &discordgo.MessageAllowedMentions{Users: []string{event.User.ID}},
 	}
 
 	//selects the next welcome media file from the rotation and reads it into memory
@@ -221,9 +250,69 @@ func onMemberJoin(
 		}
 	}
 
+	// Add verification instructions only when a panel URL is configured.
+	// The link button opens the URL directly without an interaction handler.
+	if verificationPanelURL != "" {
+		welcome.Content += "\n\n" + verificationPrompt
+		welcome.Components = []discordgo.MessageComponent{
+			discordgo.ActionsRow{
+				Components: []discordgo.MessageComponent{
+					discordgo.Button{
+						Label: "🎟️ Get Verified",
+						Style: discordgo.LinkButton,
+						URL:   verificationPanelURL,
+					},
+				},
+			},
+		}
+	}
+
 	//ChannelMessageSendComplex sends both Content and Files together
 	if _, err := session.ChannelMessageSendComplex(lobbyChannelID, welcome); err != nil {
 		log.Printf("Could not send lobby welcome: %v", err)
+	}
+}
+
+// event -> member leaves
+func onMemberLeave(
+	session *discordgo.Session,
+	event *discordgo.GuildMemberRemove,
+	guildID string,
+	departureChannelID string,
+	departureGIF []byte,
+	text messageText,
+) {
+	//limits welcomes to the configured server and skips bot accounts
+	if event.GuildID != guildID || event.User.Bot {
+		return
+	}
+
+	message := strings.ReplaceAll(text.Text, "{name}", event.User.DisplayName())
+
+	count, err := countServerMembers(session, guildID)
+	if err != nil {
+		log.Printf("Could not count members after departure: %v", err)
+	} else {
+		message += "\n" + strings.ReplaceAll(text.CountText, "{count}", fmt.Sprint(count))
+	}
+
+	departure := &discordgo.MessageSend{
+		Content:         message,
+		AllowedMentions: &discordgo.MessageAllowedMentions{},
+	}
+
+	if len(departureGIF) > 0 {
+		departure.Files = []*discordgo.File{
+			{
+				Name:        "departure.gif",
+				ContentType: "image/gif",
+				Reader:      bytes.NewReader(departureGIF),
+			},
+		}
+	}
+
+	if _, err := session.ChannelMessageSendComplex(departureChannelID, departure); err != nil {
+		log.Printf("Could not send departure message: %v", err)
 	}
 }
 
