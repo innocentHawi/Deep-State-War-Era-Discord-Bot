@@ -2,7 +2,7 @@
 
 Deep State is a Go Discord bot for the Kenyan War Era community. It welcomes new members with personalized artwork and can post a Book of Kenya message when a member leaves.
 
-**v1.1 Departure** passed local testing. The departure update was pushed to `dev/v1.1`. The first v1.0 deployment ran from `main` on Northflank. Welcome and departure text configuration also passed testing in Discord. Verify the running commit in Northflank before relying on these v1.1 features in production.
+**v1.1 Departure** passed local testing. The departure update was pushed to `dev/v1.1`. The first v1.0 deployment ran from `main` on Northflank. Welcome and departure text configuration passed testing in Discord. The Get Verified welcome button and Reception prompt were confirmed in the Discord test server. The Northflank v1.1 rollout still needs production verification.
 
 ## Features
 
@@ -13,6 +13,7 @@ Deep State is a Go Discord bot for the Kenyan War Era community. It welcomes new
 | Departure notice | Posts in the configured departure channel when a non-bot member leaves. The default notice names the member without pinging them and includes the remaining member count when available. |
 | Departure artwork | Attaches an animated GIF. If the file is unavailable, the notice goes out as text. |
 | Message templates | Server managers can edit welcome and departure text and count lines from Discord. |
+| Get Verified | The welcome post can send new members to the Ticket Tool panel in Reception. |
 
 ## Run locally
 
@@ -32,8 +33,10 @@ Enable **Server Members Intent** in the Discord Developer Portal and install the
 | `DISCORD_LOBBY_CHANNEL_ID` | Yes | Channel that receives welcome posts. |
 | `DISCORD_DEPARTURE_CHANNEL_ID` | No | Channel that receives departure notices. An unset or empty value disables them. Use the lobby ID to post both there. |
 | `DISCORD_DEPARTURE_GIF_PATH` | No | Overrides the departure artwork path. The default is `departure.gif` relative to the working directory. |
+| `DISCORD_VERIFICATION_PANEL_URL` | No | Full link to the Ticket Tool panel message. A blank value hides the verification prompt and button. |
+| `DISCORD_VERIFICATION_PROMPT` | No | Text above the verification button. A blank value uses the built-in Reception prompt. |
 
-The examples below send departures to the test lobby. Use a different channel ID in the departure assignment to test a separate destination.
+The examples below send departures to the test lobby. Use a different channel ID in the departure assignment to test a separate destination. Paste the test Ticket Tool panel message link at the optional prompt to enable Get Verified.
 
 ### Ubuntu Bash
 
@@ -45,6 +48,8 @@ The examples below send departures to the test lobby. Use a different channel ID
   read -rp "Discord lobby channel ID: " DISCORD_LOBBY_CHANNEL_ID
   export DISCORD_BOT_TOKEN DISCORD_SERVER_ID DISCORD_LOBBY_CHANNEL_ID
   export DISCORD_DEPARTURE_CHANNEL_ID="$DISCORD_LOBBY_CHANNEL_ID"
+  read -rp "Ticket panel link (optional): " DISCORD_VERIFICATION_PANEL_URL
+  export DISCORD_VERIFICATION_PANEL_URL
   go run .
 )
 ```
@@ -55,6 +60,7 @@ The examples below send departures to the test lobby. Use a different channel ID
 $env:DISCORD_SERVER_ID = Read-Host "Discord server ID"
 $env:DISCORD_LOBBY_CHANNEL_ID = Read-Host "Discord lobby channel ID"
 $env:DISCORD_DEPARTURE_CHANNEL_ID = $env:DISCORD_LOBBY_CHANNEL_ID
+$env:DISCORD_VERIFICATION_PANEL_URL = Read-Host "Ticket panel link (optional)"
 $token = Read-Host "Discord bot token" -AsSecureString
 $env:DISCORD_BOT_TOKEN = [Net.NetworkCredential]::new('', $token).Password
 Remove-Variable token
@@ -66,6 +72,18 @@ try {
 ```
 
 With a non-bot test account, join and leave the configured server. Check for one welcome in the lobby and one departure in the selected channel, with the GIF and remaining count.
+
+## Set up Get Verified
+
+1. In Reception, open the menu on the existing Ticket Tool panel message and choose **Copy Message Link**.
+2. Set `DISCORD_VERIFICATION_PANEL_URL` to that full message link and restart the bot. Make sure members awaiting verification can see the destination channel and read the panel.
+3. Join with an unverified test account. In the lobby, click **🎟️ Get Verified**, then use Ticket Tool’s existing button on the panel to open a verification ticket.
+
+Deep State adds the prompt and link button to the same welcome post, including artwork and text-only welcomes. Ticket Tool opens the ticket for staff verification.
+
+Set `DISCORD_VERIFICATION_PROMPT` to customize the line above the button. The default is:
+
+> Your first stop is **Reception**. Open a verification ticket and our staff will help you get set up.
 
 ## Configure welcome and departure text
 
@@ -93,6 +111,8 @@ The existing [Dockerfile](Dockerfile) builds with Go 1.27.3 and runs `/app/deep-
 In Northflank, verify the build commit, destination IDs, and replica count. Use one bot instance per server to avoid duplicate event handling. An HTTP `403` with Discord error `50013` points to missing permissions. Check channel overrides in the destination that failed, then repeat the corresponding join or leave test.
 
 Before rolling out text editing, verify that the bot can write its template JSON and that Northflank preserves it across container replacement.
+
+Set `DISCORD_VERIFICATION_PANEL_URL` to the production panel message link in Northflank. Use an unverified account to test the join, panel access, and ticket opening. Then test the departure notice.
 
 The v1.1 cleanup calls for retiring `/enlist`, `/briefing`, and `DISCORD_WELCOME_ONLY`. Confirm the cleanup is in the release commit. If old commands remain visible after rollout, check their guild registrations in Discord.
 
