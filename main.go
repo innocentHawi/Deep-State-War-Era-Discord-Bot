@@ -49,10 +49,19 @@ func main() {
 
 	//load the welcome rotation from the welcome-media folder
 	rotation := loadWelcomeRotation("welcome-media")
+
+	// Read verification settings once at startup and trim surrounding whitespace.
+	verificationPanelURL := strings.TrimSpace(os.Getenv("DISCORD_VERIFICATION_PANEL_URL"))
+	verificationPrompt := strings.TrimSpace(os.Getenv("DISCORD_VERIFICATION_PROMPT"))
+	// Use the Reception instructions when no custom prompt is provided.
+	if verificationPrompt == "" {
+		verificationPrompt = "Your first stop is **Reception**. Open a verification ticket and our staff will help you get set up."
+	}
+
 	//registers an event handler that triggers automatically whenever a new user joins the Discord server (guild)
 	session.AddHandler(func(s *discordgo.Session, event *discordgo.GuildMemberAdd) {
 		// Read the latest saved welcome wording for each join.
-		onMemberJoin(s, event, guildID, lobbyChannelID, rotation, textStore.snapshot().Welcome)
+		onMemberJoin(s, event, guildID, lobbyChannelID, rotation, textStore.snapshot().Welcome, verificationPanelURL, verificationPrompt)
 	})
 
 	//register the departure handler
@@ -166,6 +175,8 @@ func onMemberJoin(
 	lobbyChannelID string,
 	rotation *welcomeRotation,
 	text messageText,
+	verificationPanelURL string,
+	verificationPrompt string,
 ) {
 	//limits welcomes to the configured server and skips bot accounts
 	if event.GuildID != guildID || event.User.Bot {
@@ -235,6 +246,23 @@ func onMemberJoin(
 				Name:        "welcome.png",
 				ContentType: "image/png",
 				Reader:      bytes.NewReader(card),
+			},
+		}
+	}
+
+	// Add verification instructions only when a panel URL is configured.
+	// The link button opens the URL directly without an interaction handler.
+	if verificationPanelURL != "" {
+		welcome.Content += "\n\n" + verificationPrompt
+		welcome.Components = []discordgo.MessageComponent{
+			discordgo.ActionsRow{
+				Components: []discordgo.MessageComponent{
+					discordgo.Button{
+						Label: "🎟️ Get Verified",
+						Style: discordgo.LinkButton,
+						URL:   verificationPanelURL,
+					},
+				},
 			},
 		}
 	}
