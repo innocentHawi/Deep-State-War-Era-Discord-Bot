@@ -5,6 +5,7 @@ import (
 	"math/rand"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -46,7 +47,8 @@ func (r *welcomeRotation) next() string {
 	defer r.mu.Unlock()
 
 	if len(r.files) == 0 {
-		return "welcome.png"
+		// Let the sender choose the bundled banner when the rotation is empty.
+		return ""
 	}
 
 	if r.index == len(r.files) {
@@ -64,4 +66,30 @@ func (r *welcomeRotation) next() string {
 	r.last = r.files[r.index]
 	r.index++
 	return r.last
+}
+
+// replaceFiles updates the rotation only when its file list changes.
+// It returns true for a changed list and false when the list is unchanged.
+func (r *welcomeRotation) replaceFiles(files []string) bool {
+	// Clone to leave the caller's slice untouched, then sort and remove duplicates.
+	newFiles := slices.Clone(files)
+	slices.Sort(newFiles)
+	newFiles = slices.Compact(newFiles)
+
+	// Share next()'s mutex so refreshes and joins cannot modify the rotation together.
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	// Sort a copy so comparison ignores order without disturbing the current shuffle.
+	currentFiles := slices.Clone(r.files)
+	slices.Sort(currentFiles)
+
+	if slices.Equal(currentFiles, newFiles) {
+		return false
+	}
+
+	r.files = newFiles
+	// Make next() shuffle the updated list on the next join.
+	r.index = len(newFiles)
+	return true
 }

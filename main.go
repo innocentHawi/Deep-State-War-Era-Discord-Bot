@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"log"
 	"os"
@@ -47,8 +48,28 @@ func main() {
 	// Enable the privileged Server Members Intent in the Discord Developer Portal too.
 	session.AddHandler(onReady) //pass the onReady function to the session
 
-	//load the welcome rotation from the welcome-media folder
-	rotation := loadWelcomeRotation("welcome-media")
+	// Start with an empty pool for the sender's bundled-banner fallback.
+	rotation := &welcomeRotation{}
+	// Check the optional Appwrite configuration once at startup.
+	remoteArtwork, err := appwriteArtworkFromEnv()
+
+	switch {
+	case err != nil:
+		log.Printf("Could not configure Appwrite artwork, using bundled banner: %v", err)
+
+	case remoteArtwork == nil:
+		// Use the local media folder when Appwrite is not configured.
+		rotation = loadWelcomeRotation("welcome-media")
+
+	default:
+		// Cancel background refreshes when main returns.
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+
+		// Load the initial file IDs, then watch for changes in the background.
+		remoteArtwork.refreshRotation(ctx, rotation)
+		go remoteArtwork.watchRotation(ctx, rotation)
+	}
 
 	// Read verification settings once at startup and trim surrounding whitespace.
 	verificationPanelURL := strings.TrimSpace(os.Getenv("DISCORD_VERIFICATION_PANEL_URL"))
@@ -61,7 +82,7 @@ func main() {
 	//registers an event handler that triggers automatically whenever a new user joins the Discord server (guild)
 	session.AddHandler(func(s *discordgo.Session, event *discordgo.GuildMemberAdd) {
 		// Read the latest saved welcome wording for each join.
-		onMemberJoin(s, event, guildID, lobbyChannelID, rotation, textStore.snapshot().Welcome, verificationPanelURL, verificationPrompt)
+		onMemberJoin(s, event, guildID, lobbyChannelID, rotation, textStore.snapshot().Welcome, verificationPanelURL, verificationPrompt, remoteArtwork)
 	})
 
 	//register the departure handler
@@ -177,6 +198,7 @@ func onMemberJoin(
 	text messageText,
 	verificationPanelURL string,
 	verificationPrompt string,
+	remoteArtwork *appwriteArtwork,
 ) {
 	//limits welcomes to the configured server and skips bot accounts
 	if event.GuildID != guildID || event.User.Bot {
@@ -199,14 +221,8 @@ func onMemberJoin(
 		AllowedMentions: &discordgo.MessageAllowedMentions{Users: []string{event.User.ID}},
 	}
 
-	//selects the next welcome media file from the rotation and reads it into memory
-	mediaPath := rotation.next()
-	media, err := os.ReadFile(mediaPath)
-	if err != nil && mediaPath != "welcome.png" {
-		log.Printf("Could not read %s, trying welcome.png: %v", mediaPath, err)
-		mediaPath = "welcome.png"
-		media, err = os.ReadFile(mediaPath)
-	}
+	// Read the next remote or local artwork into memory, falling back to the bundled banner.
+	mediaPath, media, err := readWelcomeMedia(rotation.next(), remoteArtwork)
 
 	if err != nil {
 		log.Printf("Could not read %s: %v", mediaPath, err)
@@ -271,6 +287,35 @@ func onMemberJoin(
 	if _, err := session.ChannelMessageSendComplex(lobbyChannelID, welcome); err != nil {
 		log.Printf("Could not send lobby welcome: %v", err)
 	}
+}
+
+// readWelcomeMedia loads a selected Appwrite file ID or local path.
+// Returned bytes stay in memory; the returned name tells the renderer the image type.
+func readWelcomeMedia(selected string, remoteArtwork *appwriteArtwork) (string, []byte, error) {
+	const fallback = "welcome.png"
+
+	if selected != "" {
+		if remoteArtwork != nil {
+			// Download remote artwork and use its detected extension without saving a file.
+			data, extension, err := remoteArtwork.downloadFile(context.Background(), selected)
+			if err == nil {
+				log.Printf("Downloaded Appwrite welcome artwork %s (%s)", selected, extension)
+				return "welcome" + extension, data, nil
+			}
+			log.Printf("Could not download Appwrite artwork %q, using bundled banner: %v", selected, err)
+		} else {
+			// Without Appwrite, the rotation entry is a local artwork path.
+			data, err := os.ReadFile(selected)
+			if err == nil {
+				return selected, data, nil
+			}
+			log.Printf("Could not read artwork %q, using bundled banner: %v", selected, err)
+		}
+	}
+
+	// An empty selection or a failed read/download uses the bundled banner.
+	data, err := os.ReadFile(fallback)
+	return fallback, data, err
 }
 
 // event -> member leaves

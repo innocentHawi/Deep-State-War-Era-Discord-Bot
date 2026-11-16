@@ -4,12 +4,14 @@ Deep State is a Go Discord bot for the Kenyan War Era community. It welcomes new
 
 **v1.1 went live on Northflank on 15 November 2026.** [PR #2](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/pull/2) merged `dev/v1.1` into `main` at [`a3a77c5`](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/commit/a3a77c51f83a0edb0a2f2f7e51f7d8844c03fe21). The animated departure GIF was confirmed on the live Discord server. Text editing and the Get Verified welcome post passed test-server checks. Production ticket opening and template persistence across redeploys still need verification.
 
+**v1.2 development checkpoint, 16 November 2026.** The v1.2 Appwrite artwork checkpoint passed local tests for PNG and GIF downloads, the bundled fallback, and refresh after bucket changes. The last confirmed production release is v1.1.
+
 ## Features
 
 | Feature | Behavior |
 | --- | --- |
 | Lobby welcome | Welcomes a non-bot member who joins the configured server. The default message mentions the member and includes their ordinal count when available. |
-| Welcome artwork | Scans `welcome-media/` at startup and uses each PNG or GIF once per shuffled round. It falls back to `welcome.png` or a text-only welcome when needed. |
+| Welcome artwork | v1.1 rotates local PNGs and GIFs. The v1.2 development branch adds an Appwrite-backed rotation and keeps the bundled welcome fallback. |
 | Departure notice | Posts in the configured departure channel when a non-bot member leaves. The default notice names the member without pinging them and includes the remaining member count when available. |
 | Departure artwork | Attaches an animated GIF. If the file is unavailable, the notice goes out as text. |
 | Message templates | Server managers can edit welcome and departure text and count lines from Discord. |
@@ -102,9 +104,54 @@ In the configured Discord server, use an account with **Manage Server** or **Adm
 
 Both fields require text. Placeholders are optional. Keep the braces around any placeholder you use and use only the placeholder listed for that field.
 
-The bot applies edits immediately and saves each server’s templates in `messages-{guildID}.json` in its working directory. A missing file uses the built-in defaults. Edits survive a restart that reuses the same file. Artwork still comes from `welcome-media/`, `welcome.png`, and the configured departure GIF path.
+The bot applies edits immediately and saves each server’s templates in `messages-{guildID}.json` in its working directory. A missing file uses the built-in defaults. Edits survive a restart that reuses the same file. See the artwork configuration below for the v1.2 welcome rotation.
+
+## Appwrite welcome artwork in v1.2
+
+Use the local `dev/v1.2` checkout. Keep the Appwrite Storage bucket private and upload PNG or GIF files up to 5 MiB through the Appwrite Console. Use an API key with `files.read` for this milestone.
+
+| Variable | Value |
+| --- | --- |
+| `APPWRITE_ENDPOINT` | Regional HTTPS API endpoint ending in `/v1`. |
+| `APPWRITE_PROJECT_ID` | ID of the Appwrite project. |
+| `APPWRITE_BUCKET_ID` | ID of the private welcome-artwork bucket. |
+| `APPWRITE_API_KEY` | Server API key with `files.read`. Store it as a secret. |
+
+Set all four variables together. With none set, the bot uses local `welcome-media/`. If the Appwrite configuration is invalid, the remote pool is empty, a refresh fails, or an artwork download fails, the bot uses bundled `welcome.png`. It can send a text-only welcome if the bundled image is unreadable. Departure artwork still uses its own GIF path.
+
+### Local test on Ubuntu or Windows
+
+Set the Appwrite variables in the same terminal before running the Discord launch block above. When testing ends, clear the Appwrite key with `unset APPWRITE_API_KEY` in Bash or `Remove-Item Env:APPWRITE_API_KEY` in PowerShell.
+
+**Ubuntu Bash**
+
+```bash
+export APPWRITE_ENDPOINT='https://<region>.cloud.appwrite.io/v1'
+export APPWRITE_PROJECT_ID='<project-id>'
+export APPWRITE_BUCKET_ID='<bucket-id>'
+read -rsp 'Appwrite API key: ' APPWRITE_API_KEY
+printf '\n'
+export APPWRITE_API_KEY
+```
+
+**Windows PowerShell**
+
+```powershell
+$env:APPWRITE_ENDPOINT = 'https://<region>.cloud.appwrite.io/v1'
+$env:APPWRITE_PROJECT_ID = '<project-id>'
+$env:APPWRITE_BUCKET_ID = '<bucket-id>'
+$key = Read-Host 'Appwrite API key' -AsSecureString
+$env:APPWRITE_API_KEY = [Net.NetworkCredential]::new('', $key).Password
+Remove-Variable key
+```
+
+Check the rotation count in the bot logs, then join with a test account to confirm that a remote PNG or GIF is posted. Add or remove a file in the private bucket and wait for the next refresh. The default refresh interval is five minutes. The local test used a shorter interval to confirm that adding or removing bucket files changes the rotation without a restart.
+
+Staff media commands, staff access and command-channel testing, and request limits are pending. Artwork changes at this checkpoint are made in Appwrite.
 
 ## Docker and deployment
+
+These instructions describe the live v1.1 service. The Appwrite checkpoint has only been tested locally.
 
 Northflank’s `deep-state` combined service tracks `main` with CI and CD enabled. A merge to `main` starts a Docker build. Northflank deploys the image after the build succeeds.
 
@@ -128,3 +175,5 @@ v1.1 registers `/deepstate` and no longer reads `DISCORD_WELCOME_ONLY`. If `/enl
 - [Northflank CI and CD](https://northflank.com/docs/v1/application/release/manage-ci-cd)
 - [Northflank runtime variables](https://northflank.com/docs/v1/application/run/inject-runtime-variables)
 - [Northflank container logs](https://northflank.com/docs/v1/application/observe/view-logs)
+- [Appwrite API key scopes](https://appwrite.io/docs/partners/project/api-keys#scopes)
+- [Appwrite Storage API](https://appwrite.io/docs/references/cloud/server-rest/storage)
