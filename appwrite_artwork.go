@@ -1,24 +1,35 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log"
+	"mime/multipart"
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
+// maxArtworkBytes is the shared 5 MiB limit for artwork uploads and downloads.
+const maxArtworkBytes = 5 << 20
+
 // appwriteArtwork holds the bucket's file-list URL, authentication details and HTTP client used to request artwork metadata from Appwrite.
 type appwriteArtwork struct {
-	filesURL  string
-	projectID string
-	apiKey    string
-	client    *http.Client
+	filesURL        string
+	projectID       string
+	apiKey          string
+	client          *http.Client
+	refreshMu       sync.Mutex           // Serialize background and post-upload rotation refreshes.
+	quotaRowsURL    string               // Appwrite rows endpoint used to reserve daily artwork-change slots.
+	mediaWriteMu    sync.Mutex           // Protect the per-user cooldown map from concurrent commands.
+	mediaWriteAfter map[string]time.Time // Earliest next write attempt for each user.
 }
 
 // appwriteFile contains only the file metadata needed by the bot.
@@ -57,7 +68,8 @@ func appwriteArtworkFromEnv() (*appwriteArtwork, error) {
 
 	return &appwriteArtwork{
 		// Escape the bucket ID so it is included as a single URL path segment.
-		filesURL:  endpoint + "/storage/buckets/" + url.PathEscape(bucketID) + "/files",
+		filesURL:     endpoint + "/storage/buckets/" + url.PathEscape(bucketID) + "/files",
+		quotaRowsURL: endpoint + "/tablesdb/deep-state/tables/media-write-slots/rows",
 		projectID: projectID,
 		apiKey:    apiKey,
 		client: &http.Client{
@@ -171,7 +183,6 @@ func (artwork *appwriteArtwork) downloadFile(ctx context.Context, fileID string)
 
 	// Read at most 5 MiB plus one byte: the extra byte detects oversized files
 	// without loading the entire response into memory.
-	const maxArtworkBytes = 5 << 20
 	data, err := io.ReadAll(io.LimitReader(response.Body, maxArtworkBytes+1))
 	if err != nil {
 		return nil, "", fmt.Errorf("reading Appwrite artwork after %d bytes: %w", len(data), err)
@@ -192,36 +203,133 @@ func (artwork *appwriteArtwork) downloadFile(ctx context.Context, fileID string)
 	}
 }
 
-// refreshRotation fetches eligible Appwrite file IDs and safely updates the rotation.
-func (a *appwriteArtwork) refreshRotation(ctx context.Context, rotation *welcomeRotation) {
+// listWelcomeFiles shares the welcome-artwork timeout and filter between callers.
+func (a *appwriteArtwork) listWelcomeFiles(ctx context.Context) ([]appwriteFile, error) {
 	// Limit the metadata listing to ten seconds, independently of artwork downloads.
-	listCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
-	files, err := a.listFiles(listCtx)
+	files, err := a.listFiles(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	// Remove entries without a usable ID or a supported PNG/GIF MIME type.
+	files = slices.DeleteFunc(files, func(file appwriteFile) bool {
+		return file.ID == "" || (file.MIMEType != "image/png" && file.MIMEType != "image/gif")
+	})
+	return files, nil
+}
+
+// refreshRotation fetches eligible Appwrite file IDs and safely updates the rotation.
+func (a *appwriteArtwork) refreshRotation(ctx context.Context, rotation *welcomeRotation) error {
+	// Hold the lock through listing and replacement so refresh results cannot apply out of order.
+	a.refreshMu.Lock()
+	defer a.refreshMu.Unlock()
+
+	files, err := a.listWelcomeFiles(ctx)
 	// Cancellation of the parent context stops refreshes without changing the pool.
 	if ctx.Err() != nil {
-		return
+		return ctx.Err()
 	}
 	if err != nil {
 		// An empty pool tells the sender to use the bundled banner after a listing failure.
 		rotation.replaceFiles(nil)
 		log.Printf("Could not refresh Appwrite artwork, using bundled banner: %v", err)
-		return
+		return err
 	}
 
-	// Keep only PNG/GIF entries with a usable file ID.
-	var ids []string
+	// Extract IDs from the already filtered list for the shuffle pool.
+	ids := make([]string, 0, len(files))
 	for _, file := range files {
-		if file.ID != "" && (file.MIMEType == "image/png" || file.MIMEType == "image/gif") {
-			ids = append(ids, file.ID)
-		}
+		ids = append(ids, file.ID)
 	}
 
 	// Preserve the current shuffle when the file list has not changed.
 	if rotation.replaceFiles(ids) {
 		log.Printf("Appwrite welcome rotation updated: %d files", len(ids))
 	}
+	return nil
+}
+
+// createFile uploads artwork using the interaction ID as its Appwrite file ID.
+func (a *appwriteArtwork) createFile(ctx context.Context, id, name string, data []byte) error {
+	// Build the multipart body with the required fileId and file fields.
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+
+	if err := form.WriteField("fileId", id); err != nil {
+		return err
+	}
+	part, err := form.CreateFormFile("file", name)
+	if err != nil {
+		return err
+	}
+	if _, err := part.Write(data); err != nil {
+		return err
+	}
+	// Finish the multipart boundary before sending the request.
+	if err := form.Close(); err != nil {
+		return err
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, a.filesURL, &body)
+	if err != nil {
+		return err
+	}
+	// Include the boundary in Content-Type and authenticate only this Appwrite request.
+	req.Header.Set("Content-Type", form.FormDataContentType())
+	req.Header.Set("X-Appwrite-Project", a.projectID)
+	req.Header.Set("X-Appwrite-Key", a.apiKey)
+
+	res, err := a.client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+
+	// Only HTTP 201 confirms that Appwrite created the file.
+	if res.StatusCode != http.StatusCreated {
+		return fmt.Errorf("Appwrite upload returned %w", mediaHTTPError(res.StatusCode))
+	}
+	return nil
+}
+
+// deleteFile returns true when a file is deleted, or false without an error if it is already missing.
+func (a *appwriteArtwork) deleteFile(ctx context.Context, id string) (bool, error) {
+	// Escape the file ID and attach the caller's cancellation or deadline to the request.
+	endpoint := a.filesURL + "/" + url.PathEscape(id)
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, endpoint, nil)
+	if err != nil {
+		return false, err
+	}
+	// Authenticate the deletion in the configured Appwrite project.
+	req.Header.Set("X-Appwrite-Project", a.projectID)
+	req.Header.Set("X-Appwrite-Key", a.apiKey)
+
+	res, err := a.client.Do(req)
+	if err != nil {
+		return false, err
+	}
+	defer res.Body.Close()
+
+	switch res.StatusCode {
+	case http.StatusNoContent:
+		// HTTP 204 confirms the file was deleted.
+		return true, nil
+	case http.StatusNotFound:
+		// Inspect up to 4 KiB to distinguish a missing file from other 404 errors,
+		// such as a missing bucket. A file may disappear after it was listed.
+		var detail struct {
+			Type string `json:"type"`
+		}
+		if err := json.NewDecoder(io.LimitReader(res.Body, 4<<10)).Decode(&detail); err == nil &&
+			detail.Type == "storage_file_not_found" {
+			return false, nil
+		}
+	}
+
+	return false, fmt.Errorf("Appwrite delete returned %w", mediaHTTPError(res.StatusCode))
 }
 
 // watchRotation refreshes the file list every five minutes until its context is canceled.

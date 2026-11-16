@@ -108,9 +108,11 @@ func main() {
 		})
 	}
 
-	//register the message_text handler
+	// Register text and media command handlers; media commands require Administrator permission.
 	session.AddHandler(func(s *discordgo.Session, event *discordgo.InteractionCreate) {
+		// Each handler checks the command path and ignores commands it does not handle.
 		onTextEdit(s, event, guildID, textStore)
+		onMediaCommand(s, event, guildID, remoteArtwork, rotation)
 	})
 
 	//connect to Discord session
@@ -125,9 +127,13 @@ func main() {
 	}()
 
 	// Register /deepstate in the configured server after connecting to Discord.
+	// Include both the text and media subcommand groups in the same command.
+	command := deepStateTextCommand()
+	command.Options = append(command.Options, mediaCommandGroup())
+
 	// A registration failure is logged while the bot continues running.
 	if _, err := session.ApplicationCommandCreate(
-		session.State.User.ID, guildID, deepStateTextCommand(),
+		session.State.User.ID, guildID, command,
 	); err != nil {
 		log.Printf("Could not register /deepstate: %v", err)
 	}
