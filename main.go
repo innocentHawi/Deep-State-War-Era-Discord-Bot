@@ -53,15 +53,9 @@ func main() {
 	// Check the optional Appwrite configuration once at startup.
 	remoteArtwork, err := appwriteArtworkFromEnv()
 
-	switch {
-	case err != nil:
+	if err != nil {
 		log.Printf("Could not configure Appwrite artwork, using bundled banner: %v", err)
-
-	case remoteArtwork == nil:
-		// Use the local media folder when Appwrite is not configured.
-		rotation = loadWelcomeRotation("welcome-media")
-
-	default:
+	} else if remoteArtwork != nil {
 		// Cancel background refreshes when main returns.
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
@@ -295,31 +289,22 @@ func onMemberJoin(
 	}
 }
 
-// readWelcomeMedia loads a selected Appwrite file ID or local path.
+// readWelcomeMedia downloads the selected Appwrite artwork or reads the bundled banner.
 // Returned bytes stay in memory; the returned name tells the renderer the image type.
 func readWelcomeMedia(selected string, remoteArtwork *appwriteArtwork) (string, []byte, error) {
 	const fallback = "welcome.png"
 
-	if selected != "" {
-		if remoteArtwork != nil {
-			// Download remote artwork and use its detected extension without saving a file.
-			data, extension, err := remoteArtwork.downloadFile(context.Background(), selected)
-			if err == nil {
-				log.Printf("Downloaded Appwrite welcome artwork %s (%s)", selected, extension)
-				return "welcome" + extension, data, nil
-			}
-			log.Printf("Could not download Appwrite artwork %q, using bundled banner: %v", selected, err)
-		} else {
-			// Without Appwrite, the rotation entry is a local artwork path.
-			data, err := os.ReadFile(selected)
-			if err == nil {
-				return selected, data, nil
-			}
-			log.Printf("Could not read artwork %q, using bundled banner: %v", selected, err)
+	if selected != "" && remoteArtwork != nil {
+		// Use the detected extension without saving the downloaded artwork to disk.
+		data, extension, err := remoteArtwork.downloadFile(context.Background(), selected)
+		if err == nil {
+			log.Printf("Downloaded Appwrite welcome artwork %s (%s)", selected, extension)
+			return "welcome" + extension, data, nil
 		}
+		log.Printf("Could not download Appwrite artwork %q, using bundled banner: %v", selected, err)
 	}
 
-	// An empty selection or a failed read/download uses the bundled banner.
+	// Missing Appwrite, an empty selection, or a failed download uses the bundled banner.
 	data, err := os.ReadFile(fallback)
 	return fallback, data, err
 }

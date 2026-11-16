@@ -117,7 +117,7 @@ Use the local `dev/v1.2` checkout. Keep the Appwrite Storage bucket private and 
 | `APPWRITE_BUCKET_ID` | ID of the private welcome-artwork bucket. |
 | `APPWRITE_API_KEY` | Server API key with `files.read`. Store it as a secret. |
 
-Set all four variables together. With none set, the bot uses local `welcome-media/`. If the Appwrite configuration is invalid, the remote pool is empty, a refresh fails, or an artwork download fails, the bot uses bundled `welcome.png`. It can send a text-only welcome if the bundled image is unreadable. Departure artwork still uses its own GIF path.
+Set all four variables together. With none set, Deep State uses the bundled `welcome.png`. If the Appwrite configuration is invalid, the remote pool is empty, a refresh fails, or an artwork download fails, the bot uses bundled `welcome.png`. It can send a text-only welcome if the bundled image is unreadable. Departure artwork still uses its own GIF path.
 
 ### Local test on Ubuntu or Windows
 

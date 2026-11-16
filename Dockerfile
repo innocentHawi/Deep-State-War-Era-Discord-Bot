@@ -13,7 +13,6 @@ WORKDIR /app
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 COPY --from=build /out/deep-state /app/deep-state
 COPY welcome.png /app/welcome.png
-COPY welcome-media/ /app/welcome-media/
 COPY departure.gif /app/departure.gif
 RUN chown 65532:65532 /app
 
