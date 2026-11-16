@@ -4,12 +4,15 @@ Deep State is a Go Discord bot for the Kenyan War Era community. It welcomes new
 
 **v1.1 went live on Northflank on 15 November 2026.** [PR #2](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/pull/2) merged `dev/v1.1` into `main` at [`a3a77c5`](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/commit/a3a77c51f83a0edb0a2f2f7e51f7d8844c03fe21). The animated departure GIF was confirmed on the live Discord server. Text editing and the Get Verified welcome post passed test-server checks. Production ticket opening and template persistence across redeploys still need verification.
 
+**v1.2 release candidate, 16 November 2026.** [`dev/v1.2` at `24a50a3`](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/commit/24a50a3db82e59f8781633286f5e9f53fc5c92b3). Local checks covered PNG/GIF retrieval, bundled fallback, rotation refresh, media list/add/remove, and rejection of a seventh change. The reported Docker build produced image 96baf10d6b62 tagged deep-state:v1.2. The last confirmed production release is v1.1. The v1.2 merge and live Northflank checks are pending.
+
 ## Features
 
 | Feature | Behavior |
 | --- | --- |
 | Lobby welcome | Welcomes a non-bot member who joins the configured server. The default message mentions the member and includes their ordinal count when available. |
-| Welcome artwork | Scans `welcome-media/` at startup and uses each PNG or GIF once per shuffled round. It falls back to `welcome.png` or a text-only welcome when needed. |
+| Welcome artwork | Rotates PNGs and GIFs from the private Appwrite bucket and falls back to bundled `welcome.png`. |
+| Artwork administration | Administrators can list, upload, and remove welcome artwork from Discord. |
 | Departure notice | Posts in the configured departure channel when a non-bot member leaves. The default notice names the member without pinging them and includes the remaining member count when available. |
 | Departure artwork | Attaches an animated GIF. If the file is unavailable, the notice goes out as text. |
 | Message templates | Server managers can edit welcome and departure text and count lines from Discord. |
@@ -102,23 +105,82 @@ In the configured Discord server, use an account with **Manage Server** or **Adm
 
 Both fields require text. Placeholders are optional. Keep the braces around any placeholder you use and use only the placeholder listed for that field.
 
-The bot applies edits immediately and saves each server’s templates in `messages-{guildID}.json` in its working directory. A missing file uses the built-in defaults. Edits survive a restart that reuses the same file. Artwork still comes from `welcome-media/`, `welcome.png`, and the configured departure GIF path.
+The bot applies edits immediately and saves each server’s templates in `messages-{guildID}.json` in its working directory. A missing file uses the built-in defaults. Edits survive a restart that reuses the same file. See the artwork configuration below for the v1.2 welcome rotation.
+
+## Appwrite welcome artwork in v1.2
+
+Use the v1.2 checkout. Keep the `welcome-artwork` bucket private and use a server key in the same project with `files.read`, `files.write`, and `rows.write`. Seed the bucket with eligible PNG or GIF files up to 5 MiB in Appwrite Console.
+
+| Variable | Value |
+| --- | --- |
+| `APPWRITE_ENDPOINT` | Regional HTTPS API endpoint ending in `/v1`. |
+| `APPWRITE_PROJECT_ID` | ID of the Appwrite project. |
+| `APPWRITE_BUCKET_ID` | ID of the private welcome-artwork bucket. |
+| `APPWRITE_API_KEY` | Server key with `files.read`, `files.write`, and `rows.write`. Store it as a secret. |
+
+Set all four variables together. In v1.2, the bot uses bundled `welcome.png` when Appwrite is disabled, invalid, empty, or unavailable, or when the selected download fails. If bundled `welcome.png` is unreadable, the welcome can be text only. The image copies root `welcome.png` and `departure.gif` to `/app` and uses Appwrite for the rotation.
+
+### Quota storage
+
+In the same Appwrite project, create a TablesDB database with ID `deep-state` and a table with ID `media-write-slots`. Add a required Text column named `action` with a maximum length of 16. Keep table permissions empty for server-key access.
+
+### Local test on Ubuntu or Windows
+
+Set the Appwrite variables in the same terminal before running the Discord launch block above. When testing ends, clear the Appwrite key with `unset APPWRITE_API_KEY` in Bash or `Remove-Item Env:APPWRITE_API_KEY` in PowerShell.
+
+**Ubuntu Bash**
+
+```bash
+export APPWRITE_ENDPOINT='https://<region>.cloud.appwrite.io/v1'
+export APPWRITE_PROJECT_ID='<project-id>'
+export APPWRITE_BUCKET_ID='<bucket-id>'
+read -rsp 'Appwrite API key: ' APPWRITE_API_KEY
+printf '\n'
+export APPWRITE_API_KEY
+```
+
+**Windows PowerShell**
+
+```powershell
+$env:APPWRITE_ENDPOINT = 'https://<region>.cloud.appwrite.io/v1'
+$env:APPWRITE_PROJECT_ID = '<project-id>'
+$env:APPWRITE_BUCKET_ID = '<bucket-id>'
+$key = Read-Host 'Appwrite API key' -AsSecureString
+$env:APPWRITE_API_KEY = [Net.NetworkCredential]::new('', $key).Password
+Remove-Variable key
+```
+
+## Manage artwork in Discord
+
+Media commands require **Administrator**. Replies are private.
+
+| Command | How to use it |
+| --- | --- |
+| `/deepstate media list` | No option. Shows filenames and Appwrite file IDs privately. Uses no write quota or cooldown. |
+| `/deepstate media add` | Required file attachment. Upload a PNG or GIF up to 5 MiB with the matching extension. |
+| `/deepstate media remove` | Required file_id string. Copy the Appwrite file ID from the list. |
+
+Use #server-administration for staff commands. The bot checks Administrator for media commands and does not enforce a channel ID. If Discord Integrations restricts /deepstate by channel, allow the staff channel there and test access with an administrator and a non-admin account.
+
+Add and remove share a 10-second per-user cooldown on attempts, held in memory. The daily allowance is six changes per server across both commands and resets at midnight Kenya time (UTC+3). Appwrite stores the date-specific reservations, so restarting one bot process does not reset the daily allowance. Confirmed rejected writes generally release their reservation. A write Appwrite could not confirm can retain its slot.
+
+Successful uploads and removals trigger an immediate rotation refresh. Edits in Appwrite Console appear at the next five-minute refresh. If an upload or removal result is uncertain, check the list before retrying.
 
 ## Docker and deployment
 
-Northflank’s `deep-state` combined service tracks `main` with CI and CD enabled. A merge to `main` starts a Docker build. Northflank deploys the image after the build succeeds.
+Northflank’s `deep-state` combined service tracks `main` with CI and CD enabled. The [Dockerfile](Dockerfile) builds with Go 1.27.3 and runs as `65532:65532` in `/app` on Debian Bookworm slim. It packages root `welcome.png` and `departure.gif`. The `welcome-media/` folder was removed. `/app` is writable for template saves.
 
-The [Dockerfile](Dockerfile) builds with Go 1.27.3 and runs `/app/deep-state` from `/app` on Debian Bookworm slim as UID/GID `65532:65532`. It copies the welcome assets and `departure.gif` into the runtime image. It also assigns ownership of `/app` to the runtime user so the bot can save message templates.
+### Roll out and check
 
-### Deploy and check
+1. Back up any custom message templates before changing runtime settings. Confirm the production Appwrite bucket and TablesDB table, then set all four `APPWRITE_*` runtime variables in Northflank. Store `APPWRITE_API_KEY` as a secret and keep the existing Discord runtime values.
+2. Merge dev/v1.2 into main when ready. On the deep-state combined service, match the running build to the resulting main commit. Check Connected as Deep State, a populated Appwrite rotation, and one running replica.
+3. In the staff channel, check private media list, then try one add and remove with a disposable file and allow for their shared cooldown. Verify access and role denial with a non-admin test account. Check a live welcome with Get Verified, open a Ticket Tool ticket, and verify a departure with its GIF. Confirm the bot can save a text template.
 
-1. Confirm the intended `main` commit in Northflank’s **Builds**, then confirm the corresponding image is running and logs show `Connected as Deep State`. Use one replica.
-2. Check the server and destination channel IDs, the verification panel link, and any GIF path override in **Runtime variables**. The bot loads the GIF at startup, so restart or redeploy after changing the asset or its path.
-3. Join with an unverified test account, open a ticket from the linked Ticket Tool panel, and confirm the departure GIF and count. Run `/deepstate text help` and test a template save. If the bot posts a text-only departure, check the startup logs for `Could not read departure GIF` and confirm the runtime path.
+The bot saves template text in `/app/messages-{guildID}.json`. Treat it as container-local until durable storage and a redeploy test confirm retention. The artwork quota lives in Appwrite TablesDB.
 
-The bot saves edits to `/app/messages-{guildID}.json` during the container’s lifetime. The Dockerfile does not copy saved template JSON into the runtime image. Back up custom wording before replacing the container until durable storage is configured and verified.
+If Appwrite file listing returns HTTP `401`, confirm that the server key is active, belongs to `APPWRITE_PROJECT_ID`, and has `files.read`. Replace a stale runtime key and restart or redeploy. For quota errors, verify the database, table, required column, and `rows.write`, then check the backend logs.
 
-v1.1 registers `/deepstate` and no longer reads `DISCORD_WELCOME_ONLY`. If `/enlist` or `/briefing` still appears, check for leftover guild command registrations. If a release breaks the bot, deploy the last known working build from Northflank’s **Builds**, restore its runtime settings, and repeat its smoke tests.
+If a release breaks the bot, deploy the last known working image from Northflank **Builds**, restore that release’s runtime settings, and repeat the smoke tests.
 
 ## References
 
@@ -128,3 +190,6 @@ v1.1 registers `/deepstate` and no longer reads `DISCORD_WELCOME_ONLY`. If `/enl
 - [Northflank CI and CD](https://northflank.com/docs/v1/application/release/manage-ci-cd)
 - [Northflank runtime variables](https://northflank.com/docs/v1/application/run/inject-runtime-variables)
 - [Northflank container logs](https://northflank.com/docs/v1/application/observe/view-logs)
+- [Appwrite API key scopes](https://appwrite.io/docs/partners/project/api-keys#scopes)
+- [Appwrite Storage API](https://appwrite.io/docs/references/cloud/server-rest/storage)
+- [Appwrite TablesDB API](https://appwrite.io/docs/references/cloud/server-rest/tablesDB)
