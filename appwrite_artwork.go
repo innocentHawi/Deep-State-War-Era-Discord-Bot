@@ -28,6 +28,7 @@ type appwriteArtwork struct {
 	client          *http.Client
 	refreshMu       sync.Mutex           // Serialize background and post-upload rotation refreshes.
 	quotaRowsURL    string               // Appwrite rows endpoint used to reserve daily artwork-change slots.
+	joinRoleRowsURL string               // Appwrite rows endpoint for saved join-role settings.
 	mediaWriteMu    sync.Mutex           // Protect the per-user cooldown map from concurrent commands.
 	mediaWriteAfter map[string]time.Time // Earliest next write attempt for each user.
 }
@@ -70,8 +71,10 @@ func appwriteArtworkFromEnv() (*appwriteArtwork, error) {
 		// Escape the bucket ID so it is included as a single URL path segment.
 		filesURL:     endpoint + "/storage/buckets/" + url.PathEscape(bucketID) + "/files",
 		quotaRowsURL: endpoint + "/tablesdb/deep-state/tables/media-write-slots/rows",
-		projectID: projectID,
-		apiKey:    apiKey,
+		// Store join-role settings in their dedicated Appwrite table.
+		joinRoleRowsURL: endpoint + "/tablesdb/deep-state/tables/join-role-settings/rows",
+		projectID:       projectID,
+		apiKey:          apiKey,
 		client: &http.Client{
 			// Limit each request to five seconds, including reading its response body.
 			Timeout: 30 * time.Second,
@@ -330,6 +333,94 @@ func (a *appwriteArtwork) deleteFile(ctx context.Context, id string) (bool, erro
 	}
 
 	return false, fmt.Errorf("Appwrite delete returned %w", mediaHTTPError(res.StatusCode))
+}
+
+// loadJoinRoleIDs reads the server's saved join roles using its guild ID as the row ID.
+// A missing row means no configured roles; other failures are returned to the caller.
+func (artwork *appwriteArtwork) loadJoinRoleIDs(ctx context.Context, guildID string) ([]string, error) {
+	// Limit this settings lookup to five seconds and release the timer on return.
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+
+	// Escape the guild ID before adding it to the table's rows endpoint.
+	endpoint := artwork.joinRoleRowsURL + "/" + url.PathEscape(guildID)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, err
+	}
+	// Reuse the existing Appwrite project's authentication details.
+	req.Header.Set("X-Appwrite-Project", artwork.projectID)
+	req.Header.Set("X-Appwrite-Key", artwork.apiKey)
+
+	res, err := artwork.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+
+	// Read at most 64 KiB of settings or error details.
+	decoder := json.NewDecoder(io.LimitReader(res.Body, 64<<10))
+
+	switch res.StatusCode {
+	case http.StatusOK:
+		// Decode only the role_ids field needed for join-role assignment.
+		var row struct {
+			RoleIDs []string `json:"role_ids"`
+		}
+		if err := decoder.Decode(&row); err != nil {
+			return nil, fmt.Errorf("decode join-role settings: %w", err)
+		}
+		return row.RoleIDs, nil
+
+	case http.StatusNotFound:
+		// Treat only a missing row as an empty list, not a missing table or other 404.
+		var detail struct {
+			Type string `json:"type"`
+		}
+		if err := decoder.Decode(&detail); err == nil && detail.Type == "row_not_found" {
+			return nil, nil
+		}
+	}
+
+	return nil, fmt.Errorf("Appwrite join-role lookup returned HTTP %d", res.StatusCode)
+}
+
+// saveJoinRoleIDs saves the server's join roles using its guild ID as the row ID.
+func (artwork *appwriteArtwork) saveJoinRoleIDs(ctx context.Context, guildID string, roleIDs []string) error {
+	// Limit the save request to five seconds and release the timer on return.
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+
+	// Encode the role list inside Appwrite's required data object.
+	body, err := json.Marshal(map[string]any{
+		"data": map[string][]string{"role_ids": roleIDs},
+	})
+	if err != nil {
+		return err
+	}
+
+	// Send a PUT request to the row identified by the escaped guild ID.
+	endpoint := artwork.joinRoleRowsURL + "/" + url.PathEscape(guildID)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, endpoint, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	// Identify the JSON payload and authenticate with the existing Appwrite credentials.
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Appwrite-Project", artwork.projectID)
+	req.Header.Set("X-Appwrite-Key", artwork.apiKey)
+
+	res, err := artwork.client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+
+	// Accept either an updated row or a newly created row as a successful save.
+	if res.StatusCode != http.StatusOK && res.StatusCode != http.StatusCreated {
+		return fmt.Errorf("Appwrite join-role save returned HTTP %d", res.StatusCode)
+	}
+	return nil
 }
 
 // watchRotation refreshes the file list every five minutes until its context is canceled.

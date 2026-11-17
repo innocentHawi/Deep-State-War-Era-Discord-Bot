@@ -79,6 +79,25 @@ func main() {
 		onMemberJoin(s, event, guildID, lobbyChannelID, rotation, textStore.snapshot().Welcome, verificationPanelURL, verificationPrompt, remoteArtwork)
 	})
 
+	// Load this server's saved join roles once at startup when Appwrite is configured.
+	// Keep the snapshot unavailable until settings load successfully.
+	joinRoles := &joinRoleStore{}
+	if remoteArtwork != nil {
+		savedRoleIDs, err := remoteArtwork.loadJoinRoleIDs(context.Background(), guildID)
+		if err != nil {
+			log.Printf("Could not load join roles from Appwrite: %v", err)
+		} else {
+			joinRoles.current.Store(&joinRoleSnapshot{ids: savedRoleIDs})
+			log.Printf("Loaded %d join roles from Appwrite", len(savedRoleIDs))
+		}
+	}
+	// Register role assignment separately from the welcome message handler.
+	session.AddHandler(func(s *discordgo.Session, event *discordgo.GuildMemberAdd) {
+		// Read the latest complete list, including any roles saved after startup.
+		roleIDs, _ := joinRoles.snapshot()
+		onJoinRoles(s, event, guildID, roleIDs)
+	})
+
 	//register the departure handler
 	departureChannelID := os.Getenv("DISCORD_DEPARTURE_CHANNEL_ID")
 	// Departure messages are enabled only when a destination channel is configured.
@@ -102,11 +121,25 @@ func main() {
 		})
 	}
 
-	// Register text and media command handlers; media commands require Administrator permission.
+	// Build the command before registering handlers so help can browse the same definition.
+	command := deepStateTextCommand()
+	command.Options = append(command.Options,
+		mediaCommandGroup(),
+		roleCommandGroup(),
+		&discordgo.ApplicationCommandOption{
+			Type:        discordgo.ApplicationCommandOptionSubCommand,
+			Name:        "help",
+			Description: "Browse Deep State commands by category",
+		},
+	)
+
+	// Register command handlers, including the interactive help browser.
 	session.AddHandler(func(s *discordgo.Session, event *discordgo.InteractionCreate) {
 		// Each handler checks the command path and ignores commands it does not handle.
 		onTextEdit(s, event, guildID, textStore)
 		onMediaCommand(s, event, guildID, remoteArtwork, rotation)
+		onRoleCommand(s, event, guildID, joinRoles, remoteArtwork)
+		onDeepStateHelp(s, event, guildID, command)
 	})
 
 	//connect to Discord session
@@ -121,10 +154,6 @@ func main() {
 	}()
 
 	// Register /deepstate in the configured server after connecting to Discord.
-	// Include both the text and media subcommand groups in the same command.
-	command := deepStateTextCommand()
-	command.Options = append(command.Options, mediaCommandGroup())
-
 	// A registration failure is logged while the bot continues running.
 	if _, err := session.ApplicationCommandCreate(
 		session.State.User.ID, guildID, command,
