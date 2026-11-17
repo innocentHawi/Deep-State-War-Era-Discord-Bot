@@ -121,12 +121,25 @@ func main() {
 		})
 	}
 
-	// Register text and media command handlers; media commands require Administrator permission.
+	// Build the command before registering handlers so help can browse the same definition.
+	command := deepStateTextCommand()
+	command.Options = append(command.Options,
+		mediaCommandGroup(),
+		roleCommandGroup(),
+		&discordgo.ApplicationCommandOption{
+			Type:        discordgo.ApplicationCommandOptionSubCommand,
+			Name:        "help",
+			Description: "Browse Deep State commands by category",
+		},
+	)
+
+	// Register command handlers, including the interactive help browser.
 	session.AddHandler(func(s *discordgo.Session, event *discordgo.InteractionCreate) {
 		// Each handler checks the command path and ignores commands it does not handle.
 		onTextEdit(s, event, guildID, textStore)
 		onMediaCommand(s, event, guildID, remoteArtwork, rotation)
 		onRoleCommand(s, event, guildID, joinRoles, remoteArtwork)
+		onDeepStateHelp(s, event, guildID, command)
 	})
 
 	//connect to Discord session
@@ -141,10 +154,6 @@ func main() {
 	}()
 
 	// Register /deepstate in the configured server after connecting to Discord.
-	// Include the text, media, and roles subcommand groups in the same command.
-	command := deepStateTextCommand()
-	command.Options = append(command.Options, mediaCommandGroup(), roleCommandGroup())
-
 	// A registration failure is logged while the bot continues running.
 	if _, err := session.ApplicationCommandCreate(
 		session.State.User.ID, guildID, command,
