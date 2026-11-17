@@ -4,7 +4,7 @@ Deep State is a Go Discord bot for the Kenyan War Era community. It welcomes new
 
 **v1.1 went live on Northflank on 15 November 2026.** [PR #2](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/pull/2) merged `dev/v1.1` into `main` at [`a3a77c5`](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/commit/a3a77c51f83a0edb0a2f2f7e51f7d8844c03fe21). The animated departure GIF was confirmed on the live Discord server. Text editing and the Get Verified welcome post passed test-server checks. Production ticket opening and template persistence across redeploys still need verification.
 
-**v1.2 release candidate, 16 November 2026.** [`dev/v1.2` at `24a50a3`](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/commit/24a50a3db82e59f8781633286f5e9f53fc5c92b3). Local checks covered PNG/GIF retrieval, bundled fallback, rotation refresh, media list/add/remove, and rejection of a seventh change. The reported Docker build produced image 96baf10d6b62 tagged deep-state:v1.2. The last confirmed production release is v1.1. The v1.2 merge and live Northflank checks are pending.
+**v1.3 release candidate, 17 November 2026.** [`dev/v1.3` at `3a27312`](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/commit/3a273122f820bdc955c21dd471a8951d9ff4028c) adds automatic join roles and private command navigation. The feature tests ran in ORDO VACUI. GitHub `main` contains the [v1.2 merge](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/commit/11ca04cb3016e53af6a59a046bc21b24a9bc4063). The v1.3 production rollout and live checks are pending.
 
 ## Features
 
@@ -17,6 +17,8 @@ Deep State is a Go Discord bot for the Kenyan War Era community. It welcomes new
 | Departure artwork | Attaches an animated GIF. If the file is unavailable, the notice goes out as text. |
 | Message templates | Server managers can edit welcome and departure text and count lines from Discord. |
 | Get Verified | The welcome post can send new members to the Ticket Tool panel in Reception. |
+| Join roles | Assigns configured starter roles to new human members. |
+| Command help | Opens a private, permission-aware guide with clickable commands. |
 
 ## Run locally
 
@@ -105,20 +107,20 @@ In the configured Discord server, use an account with **Manage Server** or **Adm
 
 Both fields require text. Placeholders are optional. Keep the braces around any placeholder you use and use only the placeholder listed for that field.
 
-The bot applies edits immediately and saves each server’s templates in `messages-{guildID}.json` in its working directory. A missing file uses the built-in defaults. Edits survive a restart that reuses the same file. See the artwork configuration below for the v1.2 welcome rotation.
+The bot applies edits immediately and saves each server’s templates in `messages-{guildID}.json` in its working directory. A missing file uses the built-in defaults. Edits survive a restart that reuses the same file. See the Appwrite section for welcome artwork settings.
 
-## Appwrite welcome artwork in v1.2
+## Appwrite welcome artwork
 
-Use the v1.2 checkout. Keep the `welcome-artwork` bucket private and use a server key in the same project with `files.read`, `files.write`, and `rows.write`. Seed the bucket with eligible PNG or GIF files up to 5 MiB in Appwrite Console.
+Use the v1.3 checkout. Keep the `welcome-artwork` bucket private and use a server key in the same project with `files.read`, `files.write`, `rows.read`, and `rows.write`. Seed the bucket with eligible PNG or GIF files up to 5 MiB in Appwrite Console.
 
 | Variable | Value |
 | --- | --- |
 | `APPWRITE_ENDPOINT` | Regional HTTPS API endpoint ending in `/v1`. |
 | `APPWRITE_PROJECT_ID` | ID of the Appwrite project. |
 | `APPWRITE_BUCKET_ID` | ID of the private welcome-artwork bucket. |
-| `APPWRITE_API_KEY` | Server key with `files.read`, `files.write`, and `rows.write`. Store it as a secret. |
+| `APPWRITE_API_KEY` | Server key with `files.read`, `files.write`, `rows.read`, and `rows.write`. Store it as a secret. |
 
-Set all four variables together. In v1.2, the bot uses bundled `welcome.png` when Appwrite is disabled, invalid, empty, or unavailable, or when the selected download fails. If bundled `welcome.png` is unreadable, the welcome can be text only. The image copies root `welcome.png` and `departure.gif` to `/app` and uses Appwrite for the rotation.
+Set all four variables together. The bot uses bundled `welcome.png` when Appwrite is disabled, invalid, empty, or unavailable, or when the selected download fails. If bundled `welcome.png` is unreadable, the welcome can be text only. The image copies root `welcome.png` and `departure.gif` to `/app` and uses Appwrite for the rotation.
 
 ### Quota storage
 
@@ -166,21 +168,43 @@ Add and remove share a 10-second per-user cooldown on attempts, held in memory. 
 
 Successful uploads and removals trigger an immediate rotation refresh. Edits in Appwrite Console appear at the next five-minute refresh. If an upload or removal result is uncertain, check the list before retrying.
 
+## Command navigation
+
+Run `/deepstate help` to open a private menu with clickable commands. Administrators see Message text, Welcome artwork, and Join roles. Members with Manage Server see Message text.
+
+## Automatic join roles
+
+In the existing Appwrite TablesDB database `deep-state`, create a private table with ID `join-role-settings`. Add an optional Varchar column `role_ids` with size 20, Array enabled, and no default. The row ID is the Discord server ID from `DISCORD_SERVER_ID`. The first successful add creates the row. A missing row starts with an empty list. Configure Republic of Kenya with its own role IDs through Discord. ORDO VACUI settings stay in that test server’s row.
+
+Grant Deep State Manage Roles and place its highest role above the starter roles. Add accepts regular server roles and excludes `@everyone`, integration-managed roles, and roles with Administrator or Manage Roles.
+
+| Administrator command | What it does |
+| --- | --- |
+| `/deepstate roles list` | Privately shows the roles configured for new members. |
+| `/deepstate roles add` | Use the `role` picker to add a starter role. |
+| `/deepstate roles remove` | Use the `role` picker to stop assigning that role to future joins. |
+
+Saved changes apply to future joins by human members. Removing a role from the list leaves existing members’ roles in place. Appwrite supplies the saved list after a restart.
+
 ## Docker and deployment
 
-Northflank’s `deep-state` combined service tracks `main` with CI and CD enabled. The [Dockerfile](Dockerfile) builds with Go 1.27.3 and runs as `65532:65532` in `/app` on Debian Bookworm slim. It packages root `welcome.png` and `departure.gif`. The `welcome-media/` folder was removed. `/app` is writable for template saves.
+Northflank’s `deep-state` combined service tracks `main` with CI and CD enabled. The [Dockerfile](Dockerfile) builds with Go 1.27.3 and runs as `65532:65532` in `/app` on Debian Bookworm slim. The image bundles `welcome.png` and `departure.gif`. `/app` is writable for template saves.
 
-### Roll out and check
+Run the image checks from the repository root in Bash or PowerShell with Linux containers.
 
-1. Back up any custom message templates before changing runtime settings. Confirm the production Appwrite bucket and TablesDB table, then set all four `APPWRITE_*` runtime variables in Northflank. Store `APPWRITE_API_KEY` as a secret and keep the existing Discord runtime values.
-2. Merge dev/v1.2 into main when ready. On the deep-state combined service, match the running build to the resulting main commit. Check Connected as Deep State, a populated Appwrite rotation, and one running replica.
-3. In the staff channel, check private media list, then try one add and remove with a disposable file and allow for their shared cooldown. Verify access and role denial with a non-admin test account. Check a live welcome with Get Verified, open a Ticket Tool ticket, and verify a departure with its GIF. Confirm the bot can save a text template.
+```sh
+docker build -t deep-state:v1.3 .
+docker run --rm --entrypoint test deep-state:v1.3 -r /app/welcome.png
+docker run --rm --entrypoint test deep-state:v1.3 -r /app/departure.gif
+docker run --rm --entrypoint test deep-state:v1.3 -w /app
+```
 
-The bot saves template text in `/app/messages-{guildID}.json`. Treat it as container-local until durable storage and a redeploy test confirm retention. The artwork quota lives in Appwrite TablesDB.
+1. Back up custom message templates. Confirm the production Appwrite join-role-settings table and all four key scopes. Keep the existing APPWRITE_* variables and check that DISCORD_SERVER_ID points to Republic of Kenya. Confirm Deep State’s role permissions and hierarchy.
+2. Run the v1.3 image checks. Merge dev/v1.3 into main, then match the running Northflank build to the resulting main commit. Check one running replica, Connected as Deep State, and Loaded N join roles from Appwrite. Zero roles is expected for a new server row.
+3. In Republic of Kenya, configure and list starter roles. Join with a fresh non-bot account and verify the welcome, role assignment, and Get Verified flow. Verify the departure GIF and smoke-test the text and artwork commands.
+4. Confirm the assignment in the Discord Audit Log. Once Deep State assigns the intended starter roles, disable overlapping rules in Sapphire or Auto Role Bot where applicable, then test another fresh join.
 
-If Appwrite file listing returns HTTP `401`, confirm that the server key is active, belongs to `APPWRITE_PROJECT_ID`, and has `files.read`. Replace a stale runtime key and restart or redeploy. For quota errors, verify the database, table, required column, and `rows.write`, then check the backend logs.
-
-If a release breaks the bot, deploy the last known working image from Northflank **Builds**, restore that release’s runtime settings, and repeat the smoke tests.
+A role assignment error in the logs usually calls for checking Manage Roles and the role hierarchy. If settings are unavailable, check the Appwrite table ID, `role_ids` column, and `rows.read` and `rows.write` scopes. To roll back, redeploy the last known working Northflank image and restore its runtime settings and starter-role coverage.
 
 ## References
 
