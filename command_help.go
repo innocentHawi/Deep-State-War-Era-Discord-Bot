@@ -17,6 +17,7 @@ func onDeepStateHelp(
 	event *discordgo.InteractionCreate,
 	guildID string,
 	command *discordgo.ApplicationCommand,
+	battleAccess *battleAccessStore,
 ) {
 	// Ignore interactions from servers other than the configured server.
 	if event.GuildID != guildID {
@@ -52,12 +53,21 @@ func onDeepStateHelp(
 
 	// Recheck permissions for both the initial command and later menu selections.
 	reply := &discordgo.InteractionResponseData{
-		Content: "You need Manage Server permission to open Deep State help.",
+		Content: "You need a permitted Deep State role to open this help.",
 	}
-	allowed := int64(discordgo.PermissionManageGuild | discordgo.PermissionAdministrator)
-	if event.Member != nil && event.Member.Permissions&allowed != 0 {
-		admin := event.Member.Permissions&discordgo.PermissionAdministrator != 0
-		reply = deepStateHelpPage(command, commandID, selected, admin)
+
+	// Determine category access separately so battle-role members can browse battle help.
+	admin := isBattleAdministrator(event.Member)
+	canManage := event.Member != nil &&
+		event.Member.Permissions&int64(
+			discordgo.PermissionManageGuild|discordgo.PermissionAdministrator,
+		) != 0
+	canBattle := battleAccess.allows(event.Member)
+
+	if canManage || canBattle {
+		reply = deepStateHelpPage(
+			command, commandID, selected, admin, canManage, canBattle,
+		)
 	}
 	if responseType == discordgo.InteractionResponseChannelMessageWithSource {
 		// The initial reply is private; menu updates operate on that same private message.
@@ -76,13 +86,14 @@ func onDeepStateHelp(
 func deepStateHelpPage(
 	command *discordgo.ApplicationCommand,
 	commandID, selected string,
-	admin bool,
+	admin, canManage, canBattle bool,
 ) *discordgo.InteractionResponseData {
 	// Use readable category labels, falling back to the group's name for new groups.
 	labels := map[string]string{
-		"text":  "Message text",
-		"media": "Welcome artwork",
-		"roles": "Join roles",
+		"text":   "Message text",
+		"media":  "Welcome artwork",
+		"roles":  "Join roles",
+		"battle": "Battle statistics",
 	}
 
 	page := &discordgo.MessageEmbed{
@@ -96,9 +107,24 @@ func deepStateHelpPage(
 		if group.Type != discordgo.ApplicationCommandOptionSubCommandGroup {
 			continue
 		}
-		if !admin && (group.Name == "media" || group.Name == "roles") {
-			// Hide administrator-only categories from members with only Manage Server.
-			continue
+		// Show only categories permitted by the member's management or battle access.
+		switch group.Name {
+		case "text":
+			if !canManage {
+				continue
+			}
+		case "media", "roles":
+			if !admin {
+				continue
+			}
+		case "battle":
+			if !canBattle {
+				continue
+			}
+		default:
+			if !admin {
+				continue
+			}
 		}
 
 		label := labels[group.Name]
@@ -116,6 +142,10 @@ func deepStateHelpPage(
 			// Discord command mentions create clickable links using the registered command ID.
 			var links strings.Builder
 			for _, action := range group.Options {
+				// Battle-role access permits reports; access configuration remains administrator-only.
+				if group.Name == "battle" && action.Name == "access" && !admin {
+					continue
+				}
 				fmt.Fprintf(&links, "- </%s %s %s:%s>\n", command.Name, group.Name, action.Name, commandID)
 			}
 			page.Title = label

@@ -1,10 +1,10 @@
 # Deep State
 
-Deep State is a Go Discord bot for the Kenyan War Era community. It welcomes new members with personalized artwork and can post a Book of Kenya message when a member leaves.
+Deep State is a Go Discord bot for the Kenyan War Era community. It welcomes new members with personalized artwork, posts departure notices, assigns starter roles, and provides War Era battle reports.
 
 **v1.1 went live on Northflank on 15 November 2026.** [PR #2](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/pull/2) merged `dev/v1.1` into `main` at [`a3a77c5`](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/commit/a3a77c51f83a0edb0a2f2f7e51f7d8844c03fe21). The animated departure GIF was confirmed on the live Discord server. Text editing and the Get Verified welcome post passed test-server checks. Production ticket opening and template persistence across redeploys still need verification.
 
-**v1.3 release candidate, 17 November 2026.** [`dev/v1.3` at `3a27312`](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/commit/3a273122f820bdc955c21dd471a8951d9ff4028c) adds automatic join roles and private command navigation. The feature tests ran in ORDO VACUI. GitHub `main` contains the [v1.2 merge](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/commit/11ca04cb3016e53af6a59a046bc21b24a9bc4063). The v1.3 production rollout and live checks are pending.
+**v1.4 battle reports, documentation updated 21 November 2026.** [`dev/v1.4` at `06c89a2`](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/commit/06c89a2af51bc6fe48db503c0f6c6271fca5448b) adds public battle reports, role-based report access, recent damage trends, and conditional round finish scenarios. GitHub `main` contains the [v1.3 merge at `3e81b3d`](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/commit/3e81b3dae8806d5372905f8b96960b91f1c08eef). Discord tests confirmed report display and trends. The v1.4 merge, deployed SHA, and production smoke tests still need verification.
 
 ## Features
 
@@ -19,6 +19,7 @@ Deep State is a Go Discord bot for the Kenyan War Era community. It welcomes new
 | Get Verified | The welcome post can send new members to the Ticket Tool panel in Reception. |
 | Join roles | Assigns configured starter roles to new human members. |
 | Command help | Opens a private, permission-aware guide with clickable commands. |
+| Battle reports | Publishes battle and active-round snapshots, with optional trends and finish scenarios, for requests from administrators or the selected battle role. |
 
 ## Run locally
 
@@ -40,6 +41,7 @@ Enable **Server Members Intent** in the Discord Developer Portal and install the
 | `DISCORD_DEPARTURE_GIF_PATH` | No | Overrides the departure artwork path. The default is `departure.gif` relative to the working directory. |
 | `DISCORD_VERIFICATION_PANEL_URL` | No | Full link to the Ticket Tool panel message. A blank value hides the verification prompt and button. |
 | `DISCORD_VERIFICATION_PROMPT` | No | Text above the verification button. A blank value uses the built-in Reception prompt. |
+| `WARERA_API_KEY` | For battle reports | War Era API key. Blank or unset disables report lookups while the bot continues running. Read at startup. |
 
 The examples below send departures to the test lobby. Use a different channel ID in the departure assignment to test a separate destination. Paste the test Ticket Tool panel message link at the optional prompt to enable Get Verified.
 
@@ -111,7 +113,7 @@ The bot applies edits immediately and saves each server’s templates in `messag
 
 ## Appwrite welcome artwork
 
-Use the v1.3 checkout. Keep the `welcome-artwork` bucket private and use a server key in the same project with `files.read`, `files.write`, `rows.read`, and `rows.write`. Seed the bucket with eligible PNG or GIF files up to 5 MiB in Appwrite Console.
+Use the checkout you intend to deploy. Keep the `welcome-artwork` bucket private and use a server key in the same project with `files.read`, `files.write`, `rows.read`, and `rows.write`. Seed the bucket with eligible PNG or GIF files up to 5 MiB in Appwrite Console.
 
 | Variable | Value |
 | --- | --- |
@@ -170,7 +172,7 @@ Successful uploads and removals trigger an immediate rotation refresh. Edits in 
 
 ## Command navigation
 
-Run `/deepstate help` to open a private menu with clickable commands. Administrators see Message text, Welcome artwork, and Join roles. Members with Manage Server see Message text.
+Run `/deepstate help` to open a private menu with clickable commands. Administrators see Message text, Welcome artwork, Join roles, and Battle statistics. Manage Server grants Message text. The selected battle role grants Battle statistics with the report command. Members with both permissions see both categories. Only administrators see battle access configuration.
 
 ## Automatic join roles
 
@@ -186,6 +188,79 @@ Grant Deep State Manage Roles and place its highest role above the starter roles
 
 Saved changes apply to future joins by human members. Removing a role from the list leaves existing members’ roles in place. Appwrite supplies the saved list after a restart.
 
+## War Era battle reports
+
+### Commands and visibility
+
+| Command | Who can use it | Result |
+| --- | --- | --- |
+| `/deepstate battle report battle:<battle-link-or-id>` | Administrator or the configured battle role | Public report in the current channel. |
+| `/deepstate battle access` | Administrator | Privately shows the selected role. Omitting `role` does not clear it. |
+| `/deepstate battle access role:@YourRole` | Administrator | Privately saves or replaces the one role allowed to request reports. |
+| `/deepstate help` | Administrator, Manage Server, or the configured battle role | Private navigation showing permitted categories. |
+
+Authorized, valid report requests post publicly in the channel where the command is used. Anyone who can read that channel can read the report. Permission denials, invalid input, missing API-key replies, access settings, and help are private. A lookup failure after public acknowledgement also appears publicly.
+
+Paste a link such as `https://app.warera.io/battle/<24-character-hex-id>` into the `battle` option, or use the raw 24-character hexadecimal ID. The bot validates the input before contacting War Era. It accepts HTTPS links on `app.warera.io` with the `/battle/<id>` path.
+
+### Configure the API and access role
+
+1. Add `WARERA_API_KEY` as a secret in the local shell or Northflank runtime variables, then restart the bot. The client uses `https://api2.warera.io/trpc/` with the `X-API-Key` header. No API base URL variable is provided.
+2. In the existing Appwrite TablesDB database `deep-state`, create a private table with ID `battle-settings`. Add a single Varchar column `access_role_id` with size 20, Array disabled, and no default. It can be optional to support an empty setting. Keep public table permissions empty and use the existing server key with rows.read and rows.write.
+3. In the configured server, run `/deepstate battle access role:@YourRole`. Choose a regular member role. `@everyone` and integration-managed roles are rejected. This setting authorizes existing role holders and does not assign the role to anyone.
+4. The registered `/deepstate` command still defaults to Manage Server. In Server Settings > Integrations > Deep State, allow the selected battle role to use `/deepstate` and allow the intended report channel. Members also need channel access and Use Application Commands. Test with a role holder who has no Manage Server permission. The bot continues to enforce each subcommand’s own permissions.
+
+Each server uses its Discord server ID as the row ID. The first successful access command creates or updates the row. The bot applies the selected role only after Appwrite confirms the save and reloads it at startup. A missing row or failed load leaves reports available to administrators only. Direct Console edits require a bot restart.
+
+For local testing, set the key in the same terminal before running the Discord launch block. Keep the existing Appwrite variables set to save and reload the access role.
+
+**Ubuntu Bash**
+
+```bash
+read -rsp 'War Era API key: ' WARERA_API_KEY
+printf '\n'
+export WARERA_API_KEY
+```
+
+**Windows PowerShell**
+
+```powershell
+$warKey = Read-Host 'War Era API key' -AsSecureString
+$env:WARERA_API_KEY = [Net.NetworkCredential]::new('', $warKey).Password
+Remove-Variable warKey
+```
+
+After testing, clear the key with `unset WARERA_API_KEY` in Bash or `Remove-Item Env:WARERA_API_KEY` in PowerShell.
+
+### Read a report
+
+| Report section | What it means |
+| --- | --- |
+| Battle summary | Attacker, defender, active or ended status, rounds won, and the number needed to win. The title links to the battle. |
+| Current round | Damage, damage share, and score for each side. Ended battles show the summary only. |
+| Damage control | The lead and additional damage needed to move ahead, assuming the leader adds none. This is the gap plus one. |
+| Scoring tick | Next tick time and countdown in the viewer’s Discord time zone, plus its point value when available. |
+| Recent damage trend | Observed damage rates and changes in the lead from two usable readings. |
+| Round finish scenarios | Conditional terrain-point finish times for each side taking every remaining tick. |
+
+The first active-round report saves a baseline. Request the same battle again after at least one minute to compare damage per minute, changes in the gap, and an overtake estimate when the trailing side is gaining faster. Reports requested by different members share the same baseline in one bot process.
+
+A successful comparison becomes the next baseline. A new round starts a separate baseline. If the previous reading is over 15 minutes old, the bot saves a fresh baseline. Restarting clears trend history. Lower same-round damage totals and older requests completing out of order are excluded from comparisons.
+
+Round finish scenarios show when each side could reach the terrain-point target if it wins every remaining scoring tick. The bot reads the target and point tiers from game configuration and assumes a two-minute tick interval. Scenarios appear only with a future next-tick time and a matching live tick value. They are conditional estimates. Damage-rate overtake estimates also assume both observed rates continue, and the round may end first.
+
+Each report is a snapshot. Re-run the command for fresh statistics. If the battle ends while loading, request a new report to refresh the final round wins.
+
+### API use and failure handling
+
+Battle requests run on demand and add no battle polling loop. A complete active report can make up to four War Era API calls for the battle, country names, live round, and scoring configuration. Ended reports use the first two. The bot still uses Northflank CPU, memory, and network for each request. Free-tier capacity depends on usage. This version has no battle-specific cooldown or daily quota. The artwork write limits apply only to artwork changes.
+
+Each report has a shared 25-second deadline. HTTP requests have a 15-second timeout, and the scoring-configuration lookup has up to three seconds within that deadline. There are no automatic retries. Battle or country lookup failure produces a short retry message. A live-round failure retains the battle summary with an availability notice. Missing or inconsistent scoring data omits finish scenarios.
+
+Known wording issue at 06c89a2. The successful battle access save reply says reports remain private. That sentence is stale. The report handler publishes authorized reports, as confirmed in the Discord test. Correct the confirmation text in a code follow-up.
+
+Feature source at the documented revision includes [commands](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/06c89a2af51bc6fe48db503c0f6c6271fca5448b/battle_commands.go), [access settings](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/06c89a2af51bc6fe48db503c0f6c6271fca5448b/battle_access.go), [trend history](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/06c89a2af51bc6fe48db503c0f6c6271fca5448b/battle_history.go), [round statistics](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/06c89a2af51bc6fe48db503c0f6c6271fca5448b/battle_round_report.go), [finish scenarios](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/06c89a2af51bc6fe48db503c0f6c6271fca5448b/battle_round_projection.go), and the [API client](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/06c89a2af51bc6fe48db503c0f6c6271fca5448b/warera_api.go).
+
 ## Docker and deployment
 
 Northflank’s `deep-state` combined service tracks `main` with CI and CD enabled. The [Dockerfile](Dockerfile) builds with Go 1.27.3 and runs as `65532:65532` in `/app` on Debian Bookworm slim. The image bundles `welcome.png` and `departure.gif`. `/app` is writable for template saves.
@@ -193,18 +268,20 @@ Northflank’s `deep-state` combined service tracks `main` with CI and CD enable
 Run the image checks from the repository root in Bash or PowerShell with Linux containers.
 
 ```sh
-docker build -t deep-state:v1.3 .
-docker run --rm --entrypoint test deep-state:v1.3 -r /app/welcome.png
-docker run --rm --entrypoint test deep-state:v1.3 -r /app/departure.gif
-docker run --rm --entrypoint test deep-state:v1.3 -w /app
+docker build -t deep-state:v1.4 .
+docker run --rm --entrypoint test deep-state:v1.4 -r /app/welcome.png
+docker run --rm --entrypoint test deep-state:v1.4 -r /app/departure.gif
+docker run --rm --entrypoint test deep-state:v1.4 -w /app
 ```
 
-1. Back up custom message templates. Confirm the production Appwrite join-role-settings table and all four key scopes. Keep the existing APPWRITE_* variables and check that DISCORD_SERVER_ID points to Republic of Kenya. Confirm Deep State’s role permissions and hierarchy.
-2. Run the v1.3 image checks. Merge dev/v1.3 into main, then match the running Northflank build to the resulting main commit. Check one running replica, Connected as Deep State, and Loaded N join roles from Appwrite. Zero roles is expected for a new server row.
-3. In Republic of Kenya, configure and list starter roles. Join with a fresh non-bot account and verify the welcome, role assignment, and Get Verified flow. Verify the departure GIF and smoke-test the text and artwork commands.
-4. Confirm the assignment in the Discord Audit Log. Once Deep State assigns the intended starter roles, disable overlapping rules in Sapphire or Auto Role Bot where applicable, then test another fresh join.
+1. Back up custom message templates. Keep the existing Discord and Appwrite runtime variables. Create the private battle-settings table and access_role_id column in the production Appwrite project. Confirm rows.read and rows.write, then add WARERA_API_KEY as a runtime secret.
+2. From the v1.4 checkout, run go test ./... and the image checks. Merge dev/v1.4 into main when ready, then match the running Northflank build to the resulting main commit. Use one running replica. Check Connected as Deep State and Loaded battle access settings from Appwrite in startup logs.
+3. As an administrator in Republic of Kenya, run /deepstate battle access role:@YourRole. Check the saved setting with /deepstate battle access. Allow that role and the intended report channel in Discord Integrations, then test help and a report using a non-admin role holder. Verify an unapproved member is denied.
+4. Confirm another channel reader can see the report. Request the same active battle again after at least one minute to check the trend. Restart once and confirm the role setting survives while the trend begins with a fresh baseline. Smoke-test welcomes, departures, Get Verified, join roles, text edits, and artwork.
 
-A role assignment error in the logs usually calls for checking Manage Roles and the role hierarchy. If settings are unavailable, check the Appwrite table ID, `role_ids` column, and `rows.read` and `rows.write` scopes. To roll back, redeploy the last known working Northflank image and restore its runtime settings and starter-role coverage.
+If a role holder cannot see the command, check Discord Integrations as well as the saved battle role. If settings fail to load or save, check `deep-state/battle-settings`, the `access_role_id` column, and the Appwrite key scopes. If reports are unavailable, confirm `WARERA_API_KEY` is present in the running process and inspect the War Era HTTP status in logs. The code does not retry HTTP 429 responses automatically.
+
+To roll back, redeploy the last known working Northflank image and restore its runtime settings. The current GitHub v1.3 merge is `3e81b3d`. Use the actual previously verified deployment as the rollback target. Retain Appwrite rows and backed-up templates. Restarting clears battle trend baselines.
 
 ## References
 

@@ -22,15 +22,16 @@ const maxArtworkBytes = 5 << 20
 
 // appwriteArtwork holds the bucket's file-list URL, authentication details and HTTP client used to request artwork metadata from Appwrite.
 type appwriteArtwork struct {
-	filesURL        string
-	projectID       string
-	apiKey          string
-	client          *http.Client
-	refreshMu       sync.Mutex           // Serialize background and post-upload rotation refreshes.
-	quotaRowsURL    string               // Appwrite rows endpoint used to reserve daily artwork-change slots.
-	joinRoleRowsURL string               // Appwrite rows endpoint for saved join-role settings.
-	mediaWriteMu    sync.Mutex           // Protect the per-user cooldown map from concurrent commands.
-	mediaWriteAfter map[string]time.Time // Earliest next write attempt for each user.
+	filesURL              string
+	projectID             string
+	apiKey                string
+	client                *http.Client
+	refreshMu             sync.Mutex           // Serialize background and post-upload rotation refreshes.
+	quotaRowsURL          string               // Appwrite rows endpoint used to reserve daily artwork-change slots.
+	joinRoleRowsURL       string               // Appwrite rows endpoint for saved join-role settings.
+	battleSettingsRowsURL string               // Appwrite rows endpoint for saved battle settings.
+	mediaWriteMu          sync.Mutex           // Protect the per-user cooldown map from concurrent commands.
+	mediaWriteAfter       map[string]time.Time // Earliest next write attempt for each user.
 }
 
 // appwriteFile contains only the file metadata needed by the bot.
@@ -73,8 +74,10 @@ func appwriteArtworkFromEnv() (*appwriteArtwork, error) {
 		quotaRowsURL: endpoint + "/tablesdb/deep-state/tables/media-write-slots/rows",
 		// Store join-role settings in their dedicated Appwrite table.
 		joinRoleRowsURL: endpoint + "/tablesdb/deep-state/tables/join-role-settings/rows",
-		projectID:       projectID,
-		apiKey:          apiKey,
+		// Store battle settings in their dedicated Appwrite table.
+		battleSettingsRowsURL: endpoint + "/tablesdb/deep-state/tables/battle-settings/rows",
+		projectID:             projectID,
+		apiKey:                apiKey,
 		client: &http.Client{
 			// Limit each request to five seconds, including reading its response body.
 			Timeout: 30 * time.Second,
