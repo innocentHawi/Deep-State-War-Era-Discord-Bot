@@ -25,6 +25,9 @@ func main() {
 		log.Fatal("Set DISCORD_SERVER_ID to your test server ID")
 	}
 
+	// Configure the optional War Era client; battle commands make requests when invoked.
+	warEra := warEraClientFromEnv()
+
 	// Load saved wording from this server's JSON file, using defaults if it does not exist.
 	textStore, err := loadMessageText("messages-" + guildID + ".json")
 	if err != nil {
@@ -91,6 +94,22 @@ func main() {
 			log.Printf("Loaded %d join roles from Appwrite", len(savedRoleIDs))
 		}
 	}
+	// Load this server's battle access setting once at startup.
+	// Publish a snapshot only when Appwrite confirms the lookup succeeded.
+	battleAccess := &battleAccessStore{}
+
+	if remoteArtwork != nil {
+		roleID, err := remoteArtwork.loadBattleAccessRole(
+			context.Background(), guildID,
+		)
+		if err != nil {
+			log.Printf("Could not load battle access from Appwrite: %v", err)
+		} else {
+			battleAccess.current.Store(&battleAccessSnapshot{roleID: roleID})
+			log.Printf("Loaded battle access settings from Appwrite")
+		}
+	}
+
 	// Register role assignment separately from the welcome message handler.
 	session.AddHandler(func(s *discordgo.Session, event *discordgo.GuildMemberAdd) {
 		// Read the latest complete list, including any roles saved after startup.
@@ -121,11 +140,17 @@ func main() {
 		})
 	}
 
+	// Include the access-setting subcommand alongside battle reports.
+	battleGroup := battleCommandGroup()
+	battleGroup.Options = append(battleGroup.Options, battleAccessCommand())
+
 	// Build the command before registering handlers so help can browse the same definition.
 	command := deepStateTextCommand()
 	command.Options = append(command.Options,
 		mediaCommandGroup(),
 		roleCommandGroup(),
+		// Include battle reports and access settings in registration and shared help.
+		battleGroup,
 		&discordgo.ApplicationCommandOption{
 			Type:        discordgo.ApplicationCommandOptionSubCommand,
 			Name:        "help",
@@ -139,7 +164,10 @@ func main() {
 		onTextEdit(s, event, guildID, textStore)
 		onMediaCommand(s, event, guildID, remoteArtwork, rotation)
 		onRoleCommand(s, event, guildID, joinRoles, remoteArtwork)
-		onDeepStateHelp(s, event, guildID, command)
+		// Route access settings and reports separately; each handler checks its own subcommand.
+		onBattleAccessCommand(s, event, guildID, remoteArtwork, battleAccess)
+		onBattleCommand(s, event, guildID, warEra, battleAccess)
+		onDeepStateHelp(s, event, guildID, command, battleAccess)
 	})
 
 	//connect to Discord session
