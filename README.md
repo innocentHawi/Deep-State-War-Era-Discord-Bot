@@ -4,7 +4,7 @@ Deep State is a Go Discord bot for the Kenyan War Era community. It welcomes new
 
 **v1.1 went live on Northflank on 15 November 2026.** [PR #2](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/pull/2) merged `dev/v1.1` into `main` at [`a3a77c5`](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/commit/a3a77c51f83a0edb0a2f2f7e51f7d8844c03fe21). The animated departure GIF was confirmed on the live Discord server. Text editing and the Get Verified welcome post passed test-server checks. Production ticket opening and template persistence across redeploys still need verification.
 
-**v1.4 battle reports, documentation updated 21 November 2026.** [`dev/v1.4` at `06c89a2`](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/commit/06c89a2af51bc6fe48db503c0f6c6271fca5448b) adds public battle reports, role-based report access, recent damage trends, and conditional round finish scenarios. GitHub `main` contains the [v1.3 merge at `3e81b3d`](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/commit/3e81b3dae8806d5372905f8b96960b91f1c08eef). Discord tests confirmed report display and trends. The v1.4 merge, deployed SHA, and production smoke tests still need verification.
+**v1.4 permission fix, documentation updated 22 November 2026.** [`dev/v1.4-fix` at `c0a0d17`](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/commit/c0a0d174664644ccfb7553477c958b47c519b35a) separates Citizen reports (`/battle report`) from staff configuration (`/deepstate`). GitHub `main` contains the [v1.4 merge at `fc116dc`](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/commit/fc116dcfea5143e7e5b208adcc1606d74ec1309e). The permission fix is pushed and awaiting deployment. The procedures below describe the fix branch. Confirm the deployed SHA and complete the permission checks before announcing the new command.
 
 ## Features
 
@@ -18,7 +18,7 @@ Deep State is a Go Discord bot for the Kenyan War Era community. It welcomes new
 | Message templates | Server managers can edit welcome and departure text and count lines from Discord. |
 | Get Verified | The welcome post can send new members to the Ticket Tool panel in Reception. |
 | Join roles | Assigns configured starter roles to new human members. |
-| Command help | Opens a private, permission-aware guide with clickable commands. |
+| Command help | Opens a private staff menu with clickable commands. Citizens use `/battle report` directly. |
 | Battle reports | Publishes battle and active-round snapshots, with optional trends and finish scenarios, for requests from administrators or the selected battle role. |
 
 ## Run locally
@@ -164,7 +164,7 @@ Media commands require **Administrator**. Replies are private.
 | `/deepstate media add` | Required file attachment. Upload a PNG or GIF up to 5 MiB with the matching extension. |
 | `/deepstate media remove` | Required file_id string. Copy the Appwrite file ID from the list. |
 
-Use #server-administration for staff commands. The bot checks Administrator for media commands and does not enforce a channel ID. If Discord Integrations restricts /deepstate by channel, allow the staff channel there and test access with an administrator and a non-admin account.
+Use #server-administration for staff commands. The bot checks Administrator for media commands and does not enforce a channel ID. Keep `/deepstate` restricted to staff in Discord Integrations. Give Citizen access only to `/battle` in the intended report channel.
 
 Add and remove share a 10-second per-user cooldown on attempts, held in memory. The daily allowance is six changes per server across both commands and resets at midnight Kenya time (UTC+3). Appwrite stores the date-specific reservations, so restarting one bot process does not reset the daily allowance. Confirmed rejected writes generally release their reservation. A write Appwrite could not confirm can retain its slot.
 
@@ -172,7 +172,7 @@ Successful uploads and removals trigger an immediate rotation refresh. Edits in 
 
 ## Command navigation
 
-Run `/deepstate help` to open a private menu with clickable commands. Administrators see Message text, Welcome artwork, Join roles, and Battle statistics. Manage Server grants Message text. The selected battle role grants Battle statistics with the report command. Members with both permissions see both categories. Only administrators see battle access configuration.
+Staff start with `/deepstate help`. Its private menu shows Message text to members with Manage Server or Administrator. Administrators also see Welcome artwork, Join roles, and Battle settings. Citizens use `/battle report` directly. The help menu has no Citizen report category or `/battle help` command.
 
 ## Automatic join roles
 
@@ -194,21 +194,40 @@ Saved changes apply to future joins by human members. Removing a role from the l
 
 | Command | Who can use it | Result |
 | --- | --- | --- |
-| `/deepstate battle report battle:<battle-link-or-id>` | Administrator or the configured battle role | Public report in the current channel. |
+| `/battle report battle:<battle-link-or-id>` | Administrator or the configured battle role | Public report in the current channel. |
 | `/deepstate battle access` | Administrator | Privately shows the selected role. Omitting `role` does not clear it. |
 | `/deepstate battle access role:@YourRole` | Administrator | Privately saves or replaces the one role allowed to request reports. |
-| `/deepstate help` | Administrator, Manage Server, or the configured battle role | Private navigation showing permitted categories. |
+| `/deepstate help` | Staff with Manage Server or Administrator, subject to Discord access | Private staff navigation. Administrator settings remain restricted. |
 
 Authorized, valid report requests post publicly in the channel where the command is used. Anyone who can read that channel can read the report. Permission denials, invalid input, missing API-key replies, access settings, and help are private. A lookup failure after public acknowledgement also appears publicly.
 
 Paste a link such as `https://app.warera.io/battle/<24-character-hex-id>` into the `battle` option, or use the raw 24-character hexadecimal ID. The bot validates the input before contacting War Era. It accepts HTTPS links on `app.warera.io` with the `/battle/<id>` path.
+
+### Permission fix and command separation
+
+On 22 November, allowing Citizen to use the combined /deepstate command exposed staff subcommands in the command picker. Filtering the private help menu did not hide the registered slash-command tree. The fix gives battle reports their own top-level /battle command so Discord can permit it separately from staff configuration. The observation established unwanted command visibility. Successful unauthorized changes were not verified.
+
+| Command | Discord default | Bot check |
+| --- | --- | --- |
+| `/deepstate` | Manage Server or Administrator | Text requires Manage Server or Administrator. Artwork, join-role changes, and battle-access settings require Administrator. |
+| `/battle` | Administrator unless a command override allows a role (`default_member_permissions = "0"`) | Reports require the saved battle-access role or Administrator. |
+
+Discord Integrations controls command availability and where it can be invoked. /deepstate battle access saves the role that Deep State checks when a report request arrives. Saving that role does not create a Discord override, and an override does not update the saved role. For Citizen access, both settings must permit the same role. The runtime check still rejects other members if /battle is accidentally exposed more broadly.
+
+After deploying the fix, open Server Settings > Integrations > Deep State. Remove the Citizen allow from /deepstate and remove any app-wide allow that exposes staff commands. Allow Citizen only on `/battle` and allow the intended report channel. Members need channel access and Use Application Commands. Set the saved report role with `/deepstate battle access role:@Citizen`. Use the same role in both places. Keep ordinary Citizens free of Manage Server and Administrator permissions.
+
+At startup the fix updates the configured guild’s /deepstate definition and registers /battle separately. The updated /deepstate battle group contains access only. The former /deepstate battle report path is replaced by /battle report. Registration failures are logged while the process continues, so a connected bot alone does not confirm both commands updated.
+
+The fix changes the command registration, report handler path, and help category filtering. It preserves the report’s runtime role check and public output. Existing API configuration and Appwrite rows are reused. No database migration or new Northflank variable is needed for this fix.
+
+At c0a0d17, the help handler still accepts a battle-role-only member into its menu-building path if Discord permits /deepstate. It then has no permitted categories and can attempt to send an empty menu. Keep Citizen access to /deepstate disabled. Removing that obsolete help-entry condition remains a code follow-up.
 
 ### Configure the API and access role
 
 1. Add `WARERA_API_KEY` as a secret in the local shell or Northflank runtime variables, then restart the bot. The client uses `https://api2.warera.io/trpc/` with the `X-API-Key` header. No API base URL variable is provided.
 2. In the existing Appwrite TablesDB database `deep-state`, create a private table with ID `battle-settings`. Add a single Varchar column `access_role_id` with size 20, Array disabled, and no default. It can be optional to support an empty setting. Keep public table permissions empty and use the existing server key with rows.read and rows.write.
 3. In the configured server, run `/deepstate battle access role:@YourRole`. Choose a regular member role. `@everyone` and integration-managed roles are rejected. This setting authorizes existing role holders and does not assign the role to anyone.
-4. The registered `/deepstate` command still defaults to Manage Server. In Server Settings > Integrations > Deep State, allow the selected battle role to use `/deepstate` and allow the intended report channel. Members also need channel access and Use Application Commands. Test with a role holder who has no Manage Server permission. The bot continues to enforce each subcommand’s own permissions.
+4. After the fix is deployed, allow the selected role only on `/battle` in Discord Integrations and allow the report channel. Remove its `/deepstate` allow and any app-wide allow that exposes staff commands. Match the saved role and the Discord override. Test with a Citizen who has neither Manage Server nor Administrator.
 
 Each server uses its Discord server ID as the row ID. The first successful access command creates or updates the row. The bot applies the selected role only after Appwrite confirms the save and reloads it at startup. A missing row or failed load leaves reports available to administrators only. Direct Console edits require a bot restart.
 
@@ -257,9 +276,9 @@ Battle requests run on demand and add no battle polling loop. A complete active 
 
 Each report has a shared 25-second deadline. HTTP requests have a 15-second timeout, and the scoring-configuration lookup has up to three seconds within that deadline. There are no automatic retries. Battle or country lookup failure produces a short retry message. A live-round failure retains the battle summary with an availability notice. Missing or inconsistent scoring data omits finish scenarios.
 
-Known wording issue at 06c89a2. The successful battle access save reply says reports remain private. That sentence is stale. The report handler publishes authorized reports, as confirmed in the Discord test. Correct the confirmation text in a code follow-up.
+Known wording issue at c0a0d17. The successful battle access save reply still says reports remain private. That sentence is stale. Authorized reports are public in the request channel. The settings reply itself is private. Correcting the confirmation text remains a code follow-up.
 
-Feature source at the documented revision includes [commands](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/06c89a2af51bc6fe48db503c0f6c6271fca5448b/battle_commands.go), [access settings](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/06c89a2af51bc6fe48db503c0f6c6271fca5448b/battle_access.go), [trend history](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/06c89a2af51bc6fe48db503c0f6c6271fca5448b/battle_history.go), [round statistics](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/06c89a2af51bc6fe48db503c0f6c6271fca5448b/battle_round_report.go), [finish scenarios](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/06c89a2af51bc6fe48db503c0f6c6271fca5448b/battle_round_projection.go), and the [API client](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/06c89a2af51bc6fe48db503c0f6c6271fca5448b/warera_api.go).
+Fix implementation is in [registration](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/c0a0d174664644ccfb7553477c958b47c519b35a/main.go), [help](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/c0a0d174664644ccfb7553477c958b47c519b35a/command_help.go), and [commands](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/c0a0d174664644ccfb7553477c958b47c519b35a/battle_commands.go), [access settings](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/c0a0d174664644ccfb7553477c958b47c519b35a/battle_access.go), [trend history](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/c0a0d174664644ccfb7553477c958b47c519b35a/battle_history.go), [round statistics](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/c0a0d174664644ccfb7553477c958b47c519b35a/battle_round_report.go), [finish scenarios](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/c0a0d174664644ccfb7553477c958b47c519b35a/battle_round_projection.go), and the [API client](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/c0a0d174664644ccfb7553477c958b47c519b35a/warera_api.go).
 
 ## Docker and deployment
 
@@ -268,20 +287,36 @@ Northflank’s `deep-state` combined service tracks `main` with CI and CD enable
 Run the image checks from the repository root in Bash or PowerShell with Linux containers.
 
 ```sh
-docker build -t deep-state:v1.4 .
-docker run --rm --entrypoint test deep-state:v1.4 -r /app/welcome.png
-docker run --rm --entrypoint test deep-state:v1.4 -r /app/departure.gif
-docker run --rm --entrypoint test deep-state:v1.4 -w /app
+docker build -t deep-state:v1.4-fix .
+docker run --rm --entrypoint test deep-state:v1.4-fix -r /app/welcome.png
+docker run --rm --entrypoint test deep-state:v1.4-fix -r /app/departure.gif
+docker run --rm --entrypoint test deep-state:v1.4-fix -w /app
 ```
 
-1. Back up custom message templates. Keep the existing Discord and Appwrite runtime variables. Create the private battle-settings table and access_role_id column in the production Appwrite project. Confirm rows.read and rows.write, then add WARERA_API_KEY as a runtime secret.
-2. From the v1.4 checkout, run go test ./... and the image checks. Merge dev/v1.4 into main when ready, then match the running Northflank build to the resulting main commit. Use one running replica. Check Connected as Deep State and Loaded battle access settings from Appwrite in startup logs.
-3. As an administrator in Republic of Kenya, run /deepstate battle access role:@YourRole. Check the saved setting with /deepstate battle access. Allow that role and the intended report channel in Discord Integrations, then test help and a report using a non-admin role holder. Verify an unapproved member is denied.
-4. Confirm another channel reader can see the report. Request the same active battle again after at least one minute to check the trend. Restart once and confirm the role setting survives while the trend begins with a fresh baseline. Smoke-test welcomes, departures, Get Verified, join roles, text edits, and artwork.
+1. Back up custom message templates and keep the existing Discord, Appwrite, and WARERA_API_KEY settings. This permission fix adds no environment variables, API scopes, Appwrite columns, or tables. Existing battle-settings rows remain valid.
+2. From dev/v1.4-fix, run go test ./... and the image checks. Merge the fix into main when ready, then match the running Northflank build to the resulting main commit. Use one running replica. Check Connected as Deep State and look for registration errors for both /deepstate and /battle.
+3. Remove Citizen access from /deepstate and any broad app-level override. Allow Citizen only on /battle in Discord Integrations. As an administrator, check /deepstate battle access and select role:@Citizen if needed. Use the same role in both settings and allow the report channel in Discord.
+4. Test a Citizen account without management permissions. It should see /battle report, receive a public report, and not see staff /deepstate commands. Confirm another reader sees the report. Check an ordinary member lacks report access and an administrator can still use staff commands. A Manage Server-only staff member should have text editing but no administrator actions.
+5. Request the same active battle after at least one minute for a trend. Restart and confirm the access role survives while trend history resets. Smoke-test welcomes, departures, Get Verified, join roles, text edits, and artwork. Publish the revised Citizen and staff instructions only after these checks pass.
 
-If a role holder cannot see the command, check Discord Integrations as well as the saved battle role. If settings fail to load or save, check `deep-state/battle-settings`, the `access_role_id` column, and the Appwrite key scopes. If reports are unavailable, confirm `WARERA_API_KEY` is present in the running process and inspect the War Era HTTP status in logs. The code does not retry HTTP 429 responses automatically.
+### Verify the permission fix
 
-To roll back, redeploy the last known working Northflank image and restore its runtime settings. The current GitHub v1.3 merge is `3e81b3d`. Use the actual previously verified deployment as the rollback target. Retain Appwrite rows and backed-up templates. Restarting clears battle trend baselines.
+| Account or condition | Expected behavior after deployment |
+| --- | --- |
+| Citizen without management permissions | `/battle report` is available through its override. Staff `/deepstate` commands remain hidden. |
+| Administrator | Reports and all staff settings remain usable. |
+| Manage Server only, no battle role | Text editing and staff help work. Reports and administrator actions are not authorized by Manage Server alone. |
+| Member without the saved role or Administrator | No report access. If Discord permits the invocation accidentally, Deep State denies it privately before API requests. |
+| Report request succeeds | The report is public to channel readers. Settings and validation or permission errors are private. |
+| Restart | Saved battle role loads from Appwrite. Trend history starts fresh. |
+
+If `/battle` is missing, check the running SHA, guild ID, `Could not register /battle` logs, and its command-specific override. If staff commands remain visible to Citizen, check for a remaining `/deepstate` or app-wide allow and management permissions inherited through another role. If a visible report command is denied, match the member’s role to `/deepstate battle access` and check Appwrite loading. Neither setting synchronizes the other.
+
+The startup update replaces the old report subcommand in the configured guild. If `/deepstate battle report` remains in the picker, verify the new image registered successfully and reopen Discord. The fix does not automatically delete unrelated legacy or global commands.
+
+Tests and production smoke checks for `c0a0d17` are still to be recorded. The 21 November report screenshots predate this permission fix and do not verify the new command visibility.
+
+To roll back, redeploy the actual last verified image and restore its runtime settings. Keep Citizen’s `/deepstate` override disabled even if the rollback restores the combined command. Retain Appwrite rows and backed-up templates. Restarting clears battle trend baselines.
 
 ## References
 
@@ -294,3 +329,5 @@ To roll back, redeploy the last known working Northflank image and restore its r
 - [Appwrite API key scopes](https://appwrite.io/docs/partners/project/api-keys#scopes)
 - [Appwrite Storage API](https://appwrite.io/docs/references/cloud/server-rest/storage)
 - [Appwrite TablesDB API](https://appwrite.io/docs/references/cloud/server-rest/tablesDB)
+
+- [Discord application command permissions](https://docs.discord.com/developers/interactions/application-commands#permissions)
