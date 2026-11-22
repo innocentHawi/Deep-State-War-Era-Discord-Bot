@@ -66,7 +66,7 @@ func onDeepStateHelp(
 
 	if canManage || canBattle {
 		reply = deepStateHelpPage(
-			command, commandID, selected, admin, canManage, canBattle,
+			command, commandID, selected, admin, canManage,
 		)
 	}
 	if responseType == discordgo.InteractionResponseChannelMessageWithSource {
@@ -86,14 +86,14 @@ func onDeepStateHelp(
 func deepStateHelpPage(
 	command *discordgo.ApplicationCommand,
 	commandID, selected string,
-	admin, canManage, canBattle bool,
+	admin, canManage bool,
 ) *discordgo.InteractionResponseData {
 	// Use readable category labels, falling back to the group's name for new groups.
 	labels := map[string]string{
 		"text":   "Message text",
 		"media":  "Welcome artwork",
 		"roles":  "Join roles",
-		"battle": "Battle statistics",
+		"battle": "Battle settings",
 	}
 
 	page := &discordgo.MessageEmbed{
@@ -107,7 +107,7 @@ func deepStateHelpPage(
 		if group.Type != discordgo.ApplicationCommandOptionSubCommandGroup {
 			continue
 		}
-		// Show only categories permitted by the member's management or battle access.
+		// Show categories according to management permissions; battle settings require Administrator.
 		switch group.Name {
 		case "text":
 			if !canManage {
@@ -118,7 +118,7 @@ func deepStateHelpPage(
 				continue
 			}
 		case "battle":
-			if !canBattle {
+			if !admin {
 				continue
 			}
 		default:
@@ -142,10 +142,6 @@ func deepStateHelpPage(
 			// Discord command mentions create clickable links using the registered command ID.
 			var links strings.Builder
 			for _, action := range group.Options {
-				// Battle-role access permits reports; access configuration remains administrator-only.
-				if group.Name == "battle" && action.Name == "access" && !admin {
-					continue
-				}
 				fmt.Fprintf(&links, "- </%s %s %s:%s>\n", command.Name, group.Name, action.Name, commandID)
 			}
 			page.Title = label
