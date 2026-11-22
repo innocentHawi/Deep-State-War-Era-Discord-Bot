@@ -51,19 +51,20 @@ func onBattleCommand(
 		return
 	}
 
-	// Check the complete /deepstate battle report path before handling the interaction.
+	// Accept only the standalone /battle report command with its single input option.
 	data := event.ApplicationCommandData()
-	if data.Name != "deepstate" || len(data.Options) != 1 {
+	if data.Name != "battle" || len(data.Options) != 1 {
 		return
 	}
-	group := data.Options[0]
-	if group.Name != "battle" || len(group.Options) != 1 || group.Options[0].Name != "report" {
+
+	action := data.Options[0]
+	if action.Name != "report" || len(action.Options) != 1 {
 		return
 	}
 
 	// Extract the submitted value and normalize it to a validated battle ID.
 	var input string
-	if option := group.Options[0].GetOption("battle"); option != nil {
+	if option := action.GetOption("battle"); option != nil {
 		input, _ = option.Value.(string)
 	}
 	battleID, parseErr := parseWarEraBattleID(input)

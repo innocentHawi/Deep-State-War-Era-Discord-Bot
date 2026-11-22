@@ -140,16 +140,29 @@ func main() {
 		})
 	}
 
-	// Include the access-setting subcommand alongside battle reports.
+	// Reuse the existing report subcommand and its battle-link input.
 	battleGroup := battleCommandGroup()
-	battleGroup.Options = append(battleGroup.Options, battleAccessCommand())
+	// Zero default permissions restrict the command to administrators unless overridden in Discord.
+	adminOnly := int64(0)
+
+	battleReportCommand := &discordgo.ApplicationCommand{
+		Name:                     "battle",
+		Description:              "View War Era battle reports",
+		DefaultMemberPermissions: &adminOnly,
+		Options:                  battleGroup.Options,
+	}
+
+	// /deepstate battle now contains only the admin settings command.
+	battleGroup.Options = []*discordgo.ApplicationCommandOption{
+		battleAccessCommand(),
+	}
 
 	// Build the command before registering handlers so help can browse the same definition.
 	command := deepStateTextCommand()
 	command.Options = append(command.Options,
 		mediaCommandGroup(),
 		roleCommandGroup(),
-		// Include battle reports and access settings in registration and shared help.
+		// Keep battle access settings under /deepstate.
 		battleGroup,
 		&discordgo.ApplicationCommandOption{
 			Type:        discordgo.ApplicationCommandOptionSubCommand,
@@ -187,6 +200,13 @@ func main() {
 		session.State.User.ID, guildID, command,
 	); err != nil {
 		log.Printf("Could not register /deepstate: %v", err)
+	}
+
+	// Register the separate battle report command in the same configured guild.
+	if _, err := session.ApplicationCommandCreate(
+		session.State.User.ID, guildID, battleReportCommand,
+	); err != nil {
+		log.Printf("Could not register /battle: %v", err)
 	}
 
 	// Buffer the interrupt signal so Ctrl+C can trigger session cleanup on return.
