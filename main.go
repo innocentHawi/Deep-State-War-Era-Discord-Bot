@@ -162,6 +162,8 @@ func main() {
 	command.Options = append(command.Options,
 		mediaCommandGroup(),
 		roleCommandGroup(),
+		// Let administrators manage the feed's saved country list.
+		feedCommandGroup(),
 		// Keep battle access settings under /deepstate.
 		battleGroup,
 		&discordgo.ApplicationCommandOption{
@@ -177,6 +179,7 @@ func main() {
 		onTextEdit(s, event, guildID, textStore)
 		onMediaCommand(s, event, guildID, remoteArtwork, rotation)
 		onRoleCommand(s, event, guildID, joinRoles, remoteArtwork)
+		onFeedCommand(s, event, guildID, warEra, remoteArtwork)
 		// Route access settings and reports separately; each handler checks its own subcommand.
 		onBattleAccessCommand(s, event, guildID, remoteArtwork, battleAccess)
 		onBattleCommand(s, event, guildID, warEra, battleAccess)

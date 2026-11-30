@@ -10,6 +10,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/bwmarrin/discordgo"
@@ -104,7 +105,7 @@ func (a *appwriteArtwork) feedStateRequest(
 	return a.client.Do(req)
 }
 
-// runWarEraFeed polls Kenya's events until canceled. Run one feed-enabled instance per server.
+// runWarEraFeed polls the saved tracked countries until canceled. Run one feed-enabled instance per server.
 // Saved delivery records prevent normal retries from reposting already recorded events.
 func runWarEraFeed(
 	ctx context.Context,
@@ -113,23 +114,21 @@ func runWarEraFeed(
 	store *appwriteArtwork,
 	guildID, channelID string,
 ) {
-	const kenyaID = "6813b6d546e731854c7ac86e"
-
 	ticker := time.NewTicker(warEraFeedInterval)
 	defer ticker.Stop()
 
 	// Load the country directory when the first post needs it.
 	var countryNames map[string]string
 
-	poll := func(ctx context.Context) error {
+	poll := func(ctx context.Context, countryID string, trackedIDs []string) error {
 		// Each server and country has its own saved position in the event stream.
-		checkpointRow := feedRowID("checkpoint", guildID, kenyaID)
+		checkpointRow := feedRowID("checkpoint", guildID, countryID)
 		checkpoint, err := store.feedState(ctx, checkpointRow)
 		if err != nil {
 			return err
 		}
 
-		events, next, err := api.getNewCountryEvents(ctx, kenyaID, checkpoint)
+		events, next, err := api.getNewCountryEvents(ctx, countryID, checkpoint)
 		if err != nil {
 			return err
 		}
@@ -138,7 +137,7 @@ func runWarEraFeed(
 		}
 
 		for _, event := range events {
-			// Key delivery by server and event, allowing future country feeds to share deduplication.
+			// Key delivery by server and event so shared events are skipped for later countries.
 			deliveryRow := feedRowID("delivery", guildID, event.ID)
 			delivered, err := store.feedState(ctx, deliveryRow)
 			if err != nil {
@@ -160,11 +159,23 @@ func runWarEraFeed(
 				}
 			}
 
+			// Label the current country and any other tracked countries involved in this event.
+			var trackedNames []string
+			for _, id := range trackedIDs {
+				if id == countryID || slices.Contains(event.Countries, id) {
+					name := countryNames[id]
+					if name == "" {
+						name = id
+					}
+					trackedNames = append(trackedNames, name)
+				}
+			}
+
 			// Disable mentions in event text and let the poll deadline cancel the Discord request.
 			msg, err := session.ChannelMessageSendComplex(
 				channelID,
 				&discordgo.MessageSend{
-					Content: formatWarEraEvent(event, countryNames, []string{"Kenya"}),
+					Content: formatWarEraEvent(event, countryNames, trackedNames),
 					AllowedMentions: &discordgo.MessageAllowedMentions{
 						Parse: []discordgo.AllowedMentionType{},
 					},
@@ -185,18 +196,35 @@ func runWarEraFeed(
 			return err
 		}
 		if checkpoint == "" {
-			log.Printf("War Era feed baseline saved for Kenya: %s", next)
+			log.Printf("War Era feed baseline saved for %s: %s", countryID, next)
 		}
 		return nil
 	}
 
 	for {
-		// Poll immediately, then wait for the ticker. Each poll gets a three-minute deadline.
-		pollCtx, cancel := context.WithTimeout(ctx, 3*time.Minute)
-		err := poll(pollCtx)
-		cancel()
-		if err != nil && ctx.Err() == nil {
-			log.Printf("War Era feed poll failed: %v", err)
+		// Reload settings each cycle so country changes take effect without restarting.
+		// Removed countries retain their checkpoints and resume from them if added again.
+		settingsCtx, cancelSettings := context.WithTimeout(ctx, 15*time.Second)
+		trackedIDs, err := store.loadFeedCountries(settingsCtx, guildID)
+		cancelSettings()
+
+		if err != nil {
+			if ctx.Err() == nil {
+				log.Printf("Could not load tracked countries: %v", err)
+			}
+		} else {
+			// Poll countries sequentially with separate deadlines and shared delivery records.
+			for _, countryID := range trackedIDs {
+				if ctx.Err() != nil {
+					return
+				}
+				pollCtx, cancelPoll := context.WithTimeout(ctx, 3*time.Minute)
+				err := poll(pollCtx, countryID, trackedIDs)
+				cancelPoll()
+				if err != nil && ctx.Err() == nil {
+					log.Printf("War Era feed poll failed for %s: %v", countryID, err)
+				}
+			}
 		}
 
 		select {

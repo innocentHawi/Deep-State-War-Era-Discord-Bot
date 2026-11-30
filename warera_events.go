@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -129,36 +130,118 @@ func formatWarEraEvent(
 	countryNames map[string]string,
 	trackedCountryNames []string,
 ) string {
-	// Decode only the payload fields needed for the confirmed alliance-join event.
+	// Decode the fields used by supported event types; pointers preserve a genuine zero amount.
 	var data struct {
-		Type         string `json:"type"`
-		Country      string `json:"country"`
-		AllianceName string `json:"allianceName"`
+		Type            string   `json:"type"`
+		Country         string   `json:"country"`
+		AllianceName    string   `json:"allianceName"`
+		FromCountry     string   `json:"fromCountry"`
+		ToCountry       string   `json:"toCountry"`
+		AttackerCountry string   `json:"attackerCountry"`
+		DefenderCountry string   `json:"defenderCountry"`
+		Amount          *float64 `json:"amount"`
+		Money           *float64 `json:"money"`
 	}
 
 	// Keep a generic title when the payload cannot be decoded or has no event type.
 	title := "New War Era event"
+	detailed := false
+
 	if err := json.Unmarshal(event.Data, &data); err == nil {
-		switch {
-		case data.Type == "allianceMemberJoined" && data.AllianceName != "":
-			// Resolve the country ID, using a readable fallback if its name is unknown.
-			country := countryNames[data.Country]
-			if country == "" {
-				country = "A country"
-			}
-			title = fmt.Sprintf("%s joined %s", country, data.AllianceName)
-		case data.Type != "":
-			// Other event types still appear in the feed with a readable type label.
+		if data.Type != "" {
 			title = "War Era event · " + warEraEventLabel(data.Type)
+		}
+
+		// Only use a detailed title when the required countries resolve to known names.
+		from := countryNames[data.FromCountry]
+		to := countryNames[data.ToCountry]
+		attacker := countryNames[data.AttackerCountry]
+		defender := countryNames[data.DefenderCountry]
+
+		switch data.Type {
+		case "countryMoneyTransfer":
+			// Accept either amount field, preferring amount when both are supplied.
+			amount := data.Amount
+			if amount == nil {
+				amount = data.Money
+			}
+			if from != "" && to != "" && amount != nil {
+				title = fmt.Sprintf("%s transferred %s to %s",
+					from, formatFeedAmount(*amount), to)
+				detailed = true
+			}
+
+		case "allianceMemberJoined":
+			if country := countryNames[data.Country]; country != "" && data.AllianceName != "" {
+				title = fmt.Sprintf("%s joined %s", country, data.AllianceName)
+				detailed = true
+			}
+
+		case "warDeclared":
+			if attacker != "" && defender != "" {
+				title = fmt.Sprintf("%s declared war on %s", attacker, defender)
+				detailed = true
+			}
+
+		case "battleOpened", "battleEnded":
+			if attacker != "" && defender != "" {
+				status := "started"
+				if data.Type == "battleEnded" {
+					status = "ended"
+				}
+				title = fmt.Sprintf("Battle %s — %s vs %s", status, attacker, defender)
+				detailed = true
+			}
+
+		case "regionTransfer":
+			if from != "" && to != "" {
+				title = fmt.Sprintf("%s transferred territory to %s", from, to)
+				detailed = true
+			}
 		}
 	}
 
 	// Discord renders the Unix timestamp as a date and time in the viewer's timezone.
 	post := fmt.Sprintf("**%s**\n<t:%d:f>", title, event.CreatedAt.Unix())
+
+	// Unknown or incomplete events still show any associated countries with known names.
+	if !detailed {
+		var involved []string
+		for _, id := range event.Countries {
+			if name := countryNames[id]; name != "" {
+				involved = append(involved, name)
+			}
+		}
+		if len(involved) > 0 {
+			post += "\nInvolved: " + strings.Join(involved, ", ")
+		}
+	}
+
 	if len(trackedCountryNames) > 0 {
 		post += "\nTracked: " + strings.Join(trackedCountryNames, ", ")
 	}
 	return post
+}
+
+// formatFeedAmount adds thousands separators while preserving the formatted sign and fraction.
+func formatFeedAmount(amount float64) string {
+	// Format without an exponent and split off the fractional part before grouping digits.
+	whole, fraction, hasFraction := strings.Cut(
+		strconv.FormatFloat(amount, 'f', -1, 64), ".",
+	)
+	sign := ""
+	if strings.HasPrefix(whole, "-") {
+		sign = "-"
+		whole = whole[1:]
+	}
+	// Insert commas from right to left, then restore the sign and optional fraction.
+	for i := len(whole) - 3; i > 0; i -= 3 {
+		whole = whole[:i] + "," + whole[i:]
+	}
+	if hasFraction {
+		return sign + whole + "." + fraction
+	}
+	return sign + whole
 }
 
 // warEraEventLabel turns underscores and ASCII camel-case boundaries into spaced text.
