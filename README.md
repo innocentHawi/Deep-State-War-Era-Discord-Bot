@@ -1,10 +1,8 @@
 # Deep State
 
-Deep State is a Go Discord bot for the Kenyan War Era community. It welcomes new members with personalized artwork, posts departure notices, assigns starter roles, and provides War Era battle reports.
+Deep State is a Go Discord bot for the Kenyan War Era community. It welcomes members with artwork, posts departure notices, assigns starter roles, provides battle reports, and publishes an automatic country-event feed.
 
-**v1.1 went live on Northflank on 15 November 2026.** [PR #2](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/pull/2) merged `dev/v1.1` into `main` at [`a3a77c5`](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/commit/a3a77c51f83a0edb0a2f2f7e51f7d8844c03fe21). The animated departure GIF was confirmed on the live Discord server. Text editing and the Get Verified welcome post passed test-server checks. Production ticket opening and template persistence across redeploys still need verification.
-
-**v1.4 permission fix, documentation updated 22 November 2026.** [`dev/v1.4-fix` at `c0a0d17`](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/commit/c0a0d174664644ccfb7553477c958b47c519b35a) separates Citizen reports (`/battle report`) from staff configuration (`/deepstate`). GitHub `main` contains the [v1.4 merge at `fc116dc`](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/commit/fc116dcfea5143e7e5b208adcc1606d74ec1309e). The permission fix is pushed and awaiting deployment. The procedures below describe the fix branch. Confirm the deployed SHA and complete the permission checks before announcing the new command.
+**Version 1.5 documentation · 30 November 2026.** Covers [`dev/v1.5` at `b38d98a`](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/commit/b38d98a773f8167f15654ca17f9c2b5caccaf94d). This update adds configurable country-event feeds, durable checkpoints and delivery records, and readable event messages.
 
 ## Features
 
@@ -20,6 +18,7 @@ Deep State is a Go Discord bot for the Kenyan War Era community. It welcomes new
 | Join roles | Assigns configured starter roles to new human members. |
 | Command help | Opens a private staff menu with clickable commands. Citizens use `/battle report` directly. |
 | Battle reports | Publishes battle and active-round snapshots, with optional trends and finish scenarios, for requests from administrators or the selected battle role. |
+| War Era feed | Checks tracked countries every 20 minutes and posts new events with readable titles. Administrators manage the country list in Discord. |
 
 ## Run locally
 
@@ -41,9 +40,10 @@ Enable **Server Members Intent** in the Discord Developer Portal and install the
 | `DISCORD_DEPARTURE_GIF_PATH` | No | Overrides the departure artwork path. The default is `departure.gif` relative to the working directory. |
 | `DISCORD_VERIFICATION_PANEL_URL` | No | Full link to the Ticket Tool panel message. A blank value hides the verification prompt and button. |
 | `DISCORD_VERIFICATION_PROMPT` | No | Text above the verification button. A blank value uses the built-in Reception prompt. |
-| `WARERA_API_KEY` | For battle reports | War Era API key. Blank or unset disables report lookups while the bot continues running. Read at startup. |
+| `WARERA_API_KEY` | For reports and feed | War Era API key. Read at startup. Required for battle lookups and automatic feed polling. |
+| `DISCORD_FEED_CHANNEL_ID` | For the feed | Channel for automatic country-event posts. Unset or empty disables the feed. War Era and Appwrite must also be configured. Read at startup. |
 
-The examples below send departures to the test lobby. Use a different channel ID in the departure assignment to test a separate destination. Paste the test Ticket Tool panel message link at the optional prompt to enable Get Verified.
+Set the Appwrite and War Era variables from the sections below before launching to use their features. Enter the optional feed channel ID to enable feed polling. The examples below send departures to the test lobby. Use a different channel ID in the departure assignment to test a separate destination. Paste the test Ticket Tool panel message link at the optional prompt to enable Get Verified.
 
 ### Ubuntu Bash
 
@@ -57,6 +57,8 @@ The examples below send departures to the test lobby. Use a different channel ID
   export DISCORD_DEPARTURE_CHANNEL_ID="$DISCORD_LOBBY_CHANNEL_ID"
   read -rp "Ticket panel link (optional): " DISCORD_VERIFICATION_PANEL_URL
   export DISCORD_VERIFICATION_PANEL_URL
+  read -rp "Feed channel ID (optional): " DISCORD_FEED_CHANNEL_ID
+  export DISCORD_FEED_CHANNEL_ID
   go run .
 )
 ```
@@ -68,6 +70,7 @@ $env:DISCORD_SERVER_ID = Read-Host "Discord server ID"
 $env:DISCORD_LOBBY_CHANNEL_ID = Read-Host "Discord lobby channel ID"
 $env:DISCORD_DEPARTURE_CHANNEL_ID = $env:DISCORD_LOBBY_CHANNEL_ID
 $env:DISCORD_VERIFICATION_PANEL_URL = Read-Host "Ticket panel link (optional)"
+$env:DISCORD_FEED_CHANNEL_ID = Read-Host "Feed channel ID (optional)"
 $token = Read-Host "Discord bot token" -AsSecureString
 $env:DISCORD_BOT_TOKEN = [Net.NetworkCredential]::new('', $token).Password
 Remove-Variable token
@@ -113,7 +116,7 @@ The bot applies edits immediately and saves each server’s templates in `messag
 
 ## Appwrite welcome artwork
 
-Use the checkout you intend to deploy. Keep the `welcome-artwork` bucket private and use a server key in the same project with `files.read`, `files.write`, `rows.read`, and `rows.write`. Seed the bucket with eligible PNG or GIF files up to 5 MiB in Appwrite Console.
+Use the intended source checkout. Keep the `welcome-artwork` bucket private and use a server key in the same project with `files.read`, `files.write`, `rows.read`, and `rows.write`. Seed the bucket with eligible PNG or GIF files up to 5 MiB in Appwrite Console.
 
 | Variable | Value |
 | --- | --- |
@@ -172,7 +175,7 @@ Successful uploads and removals trigger an immediate rotation refresh. Edits in 
 
 ## Command navigation
 
-Staff start with `/deepstate help`. Its private menu shows Message text to members with Manage Server or Administrator. Administrators also see Welcome artwork, Join roles, and Battle settings. Citizens use `/battle report` directly. The help menu has no Citizen report category or `/battle help` command.
+Staff start with `/deepstate help`. Its private menu shows Message text to members with Manage Server or Administrator. Administrators also see Welcome artwork, Join roles, Battle settings, and War Era feed. Citizens use `/battle report` directly. The help menu has no Citizen report category or `/battle help` command.
 
 ## Automatic join roles
 
@@ -203,31 +206,25 @@ Authorized, valid report requests post publicly in the channel where the command
 
 Paste a link such as `https://app.warera.io/battle/<24-character-hex-id>` into the `battle` option, or use the raw 24-character hexadecimal ID. The bot validates the input before contacting War Era. It accepts HTTPS links on `app.warera.io` with the `/battle/<id>` path.
 
-### Permission fix and command separation
+### Command permissions
 
-On 22 November, allowing Citizen to use the combined /deepstate command exposed staff subcommands in the command picker. Filtering the private help menu did not hide the registered slash-command tree. The fix gives battle reports their own top-level /battle command so Discord can permit it separately from staff configuration. The observation established unwanted command visibility. Successful unauthorized changes were not verified.
+Citizen reports use `/battle report`. Staff configuration uses `/deepstate`, with `/deepstate battle access` for the saved report role. Separate top-level commands let Discord permit Citizen reports without exposing staff configuration.
 
 | Command | Discord default | Bot check |
 | --- | --- | --- |
-| `/deepstate` | Manage Server or Administrator | Text requires Manage Server or Administrator. Artwork, join-role changes, and battle-access settings require Administrator. |
+| `/deepstate` | Manage Server or Administrator | Text requires Manage Server or Administrator. Artwork, join roles, battle settings, and feed administration require Administrator. |
 | `/battle` | Administrator unless a command override allows a role (`default_member_permissions = "0"`) | Reports require the saved battle-access role or Administrator. |
 
-Discord Integrations controls command availability and where it can be invoked. /deepstate battle access saves the role that Deep State checks when a report request arrives. Saving that role does not create a Discord override, and an override does not update the saved role. For Citizen access, both settings must permit the same role. The runtime check still rejects other members if /battle is accidentally exposed more broadly.
+Discord Integrations controls command availability. The saved battle-access role is a separate runtime check. Saving that role does not create an override, and an override does not update the saved role. Allow Citizen only on `/battle`, use the same role in `/deepstate battle access`, and keep `/deepstate` restricted to staff. Members also need channel access and Use Application Commands.
 
-After deploying the fix, open Server Settings > Integrations > Deep State. Remove the Citizen allow from /deepstate and remove any app-wide allow that exposes staff commands. Allow Citizen only on `/battle` and allow the intended report channel. Members need channel access and Use Application Commands. Set the saved report role with `/deepstate battle access role:@Citizen`. Use the same role in both places. Keep ordinary Citizens free of Manage Server and Administrator permissions.
-
-At startup the fix updates the configured guild’s /deepstate definition and registers /battle separately. The updated /deepstate battle group contains access only. The former /deepstate battle report path is replaced by /battle report. Registration failures are logged while the process continues, so a connected bot alone does not confirm both commands updated.
-
-The fix changes the command registration, report handler path, and help category filtering. It preserves the report’s runtime role check and public output. Existing API configuration and Appwrite rows are reused. No database migration or new Northflank variable is needed for this fix.
-
-At c0a0d17, the help handler still accepts a battle-role-only member into its menu-building path if Discord permits /deepstate. It then has no permitted categories and can attempt to send an empty menu. Keep Citizen access to /deepstate disabled. Removing that obsolete help-entry condition remains a code follow-up.
+The help handler still has an entry path for battle-role-only members if `/deepstate` is mistakenly enabled for them. It can attempt to send an empty menu. Keep the Citizen override off `/deepstate`.
 
 ### Configure the API and access role
 
 1. Add `WARERA_API_KEY` as a secret in the local shell or Northflank runtime variables, then restart the bot. The client uses `https://api2.warera.io/trpc/` with the `X-API-Key` header. No API base URL variable is provided.
 2. In the existing Appwrite TablesDB database `deep-state`, create a private table with ID `battle-settings`. Add a single Varchar column `access_role_id` with size 20, Array disabled, and no default. It can be optional to support an empty setting. Keep public table permissions empty and use the existing server key with rows.read and rows.write.
 3. In the configured server, run `/deepstate battle access role:@YourRole`. Choose a regular member role. `@everyone` and integration-managed roles are rejected. This setting authorizes existing role holders and does not assign the role to anyone.
-4. After the fix is deployed, allow the selected role only on `/battle` in Discord Integrations and allow the report channel. Remove its `/deepstate` allow and any app-wide allow that exposes staff commands. Match the saved role and the Discord override. Test with a Citizen who has neither Manage Server nor Administrator.
+4. Allow the selected role only on `/battle` in Discord Integrations and allow the report channel. Remove its `/deepstate` allow and any app-wide allow that exposes staff commands. Match the saved role and the Discord override. Test with a Citizen who has neither Manage Server nor Administrator.
 
 Each server uses its Discord server ID as the row ID. The first successful access command creates or updates the row. The bot applies the selected role only after Appwrite confirms the save and reloads it at startup. A missing row or failed load leaves reports available to administrators only. Direct Console edits require a bot restart.
 
@@ -272,51 +269,108 @@ Each report is a snapshot. Re-run the command for fresh statistics. If the battl
 
 ### API use and failure handling
 
-Battle requests run on demand and add no battle polling loop. A complete active report can make up to four War Era API calls for the battle, country names, live round, and scoring configuration. Ended reports use the first two. The bot still uses Northflank CPU, memory, and network for each request. Free-tier capacity depends on usage. This version has no battle-specific cooldown or daily quota. The artwork write limits apply only to artwork changes.
+Battle reports run on demand. The event feed polls separately in the background. A complete active report can make up to four War Era API calls for the battle, country names, live round, and scoring configuration. Ended reports use the first two. The bot still uses Northflank CPU, memory, and network for each request. Free-tier capacity depends on usage. This version has no battle-specific cooldown or daily quota. The artwork write limits apply only to artwork changes.
 
 Each report has a shared 25-second deadline. HTTP requests have a 15-second timeout, and the scoring-configuration lookup has up to three seconds within that deadline. There are no automatic retries. Battle or country lookup failure produces a short retry message. A live-round failure retains the battle summary with an availability notice. Missing or inconsistent scoring data omits finish scenarios.
 
-Known wording issue at c0a0d17. The successful battle access save reply still says reports remain private. That sentence is stale. Authorized reports are public in the request channel. The settings reply itself is private. Correcting the confirmation text remains a code follow-up.
+Known wording issue. The successful battle access save reply still says reports remain private. That sentence is stale. Authorized reports are public in the request channel. The settings reply itself is private. Correcting the confirmation text remains a code follow-up.
 
-Fix implementation is in [registration](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/c0a0d174664644ccfb7553477c958b47c519b35a/main.go), [help](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/c0a0d174664644ccfb7553477c958b47c519b35a/command_help.go), and [commands](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/c0a0d174664644ccfb7553477c958b47c519b35a/battle_commands.go), [access settings](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/c0a0d174664644ccfb7553477c958b47c519b35a/battle_access.go), [trend history](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/c0a0d174664644ccfb7553477c958b47c519b35a/battle_history.go), [round statistics](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/c0a0d174664644ccfb7553477c958b47c519b35a/battle_round_report.go), [finish scenarios](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/c0a0d174664644ccfb7553477c958b47c519b35a/battle_round_projection.go), and the [API client](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/c0a0d174664644ccfb7553477c958b47c519b35a/warera_api.go).
+Fix implementation is in [registration](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/b38d98a773f8167f15654ca17f9c2b5caccaf94d/main.go), [help](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/b38d98a773f8167f15654ca17f9c2b5caccaf94d/command_help.go), and [commands](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/b38d98a773f8167f15654ca17f9c2b5caccaf94d/battle_commands.go), [access settings](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/b38d98a773f8167f15654ca17f9c2b5caccaf94d/battle_access.go), [trend history](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/b38d98a773f8167f15654ca17f9c2b5caccaf94d/battle_history.go), [round statistics](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/b38d98a773f8167f15654ca17f9c2b5caccaf94d/battle_round_report.go), [finish scenarios](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/b38d98a773f8167f15654ca17f9c2b5caccaf94d/battle_round_projection.go), and the [API client](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/b38d98a773f8167f15654ca17f9c2b5caccaf94d/warera_api.go).
 
-## Docker and deployment
+## War Era country-event feed
 
-Northflank’s `deep-state` combined service tracks `main` with CI and CD enabled. The [Dockerfile](Dockerfile) builds with Go 1.27.3 and runs as `65532:65532` in `/app` on Debian Bookworm slim. The image bundles `welcome.png` and `departure.gif`. `/app` is writable for template saves.
+### Enable the feed
 
-Run the image checks from the repository root in Bash or PowerShell with Linux containers.
+Set DISCORD_FEED_CHANNEL_ID to a text channel in the configured server. The feed starts only when that value is non-empty and both WARERA_API_KEY and the shared Appwrite client are configured. Keep all four APPWRITE_* variables set, including the bucket ID. Leave the feed channel unset or empty to disable automatic feed polling. Feed administration commands still require War Era and Appwrite, even for list.
+
+In Appwrite TablesDB database `deep-state`, create a private table with ID `feed-state`. Add a required string column `value` (Varchar, size 4096), with Array disabled and no default. Keep public table permissions empty. The server key needs rows.read and rows.write in addition to the existing artwork scopes. The bot creates its rows automatically.
+
+One settings row stores the tracked-country ID list as JSON text. Country checkpoint rows store the last handled event ID. Delivery rows store Discord message IDs for recorded posts. Row IDs are stable 32-character hashes derived from the record kind, Discord server ID, and country or event ID. Keep this table when restarting or replacing a container.
+
+Give the bot **View Channel** and **Send Messages** in the feed channel. Feed posts are text messages. PNG/GIF welcome permissions continue to apply to the welcome channel. Members can read the feed without permission to run staff commands.
+
+### Manage tracked countries
+
+These commands require **Administrator** and reply privately. `/deepstate help` includes a **War Era feed** category for administrators.
+
+| Command | Purpose |
+| --- | --- |
+| `/deepstate feed list` | Show tracked country names, falling back to IDs if names are unavailable. |
+| `/deepstate feed add country:Kenya` | Track a country using its full name, code, or War Era ID. |
+| `/deepstate feed remove country:Kenya` | Stop checking that country. Its saved checkpoint remains. |
+
+A server with no saved country-list row tracks Kenya by default. A saved empty list stays empty, so removing every country pauses country polling rather than restoring Kenya. Add and remove accept a full country name or code without case sensitivity, or an exact War Era ID. There is no partial-name search. The bot can remove a saved ID even if it has disappeared from the country directory, provided the directory request succeeds.
+
+Settings are read from Appwrite at the start of every cycle. Successful edits need no restart and take effect when the next cycle reads them. A cycle already in progress can finish using its previous country list. Duplicate adds and removal of an untracked country leave the saved list unchanged. The JSON list must fit within 4096 bytes. The normal artwork cooldown and six-change limit do not apply to feed settings.
+
+The feed calls War Era’s country-filtered event endpoint for every tracked country. It includes events associated with that country on either side, as supplied by the API. It does not fetch an unfiltered worldwide stream. A shared event returned for several tracked countries normally produces one post per Discord server.
+
+### Polling and checkpoints
+
+The bot checks immediately at startup, then uses warEraFeedInterval = 20 * time.Minute. This is a code constant, with no poll-interval environment variable. The temporary 30-second test interval is not the normal setting. Countries are processed sequentially with a three-minute deadline per country. Loading the tracked-country list has a 15-second deadline. Long or failed requests can delay when a post appears.
+
+On the first successful check for a country without a checkpoint, the newest available event becomes its baseline and older events are not posted. If the API returns no events, the bot has no baseline to save yet. A country added for the first time starts this way on its next check. An event that already existed when the baseline was captured will not be replayed.
+
+A restart resumes from saved checkpoints instead of starting over. Events newer than a saved checkpoint can be delivered after a restart. Removing a country retains its checkpoint. Adding it again resumes from that checkpoint and can include events from the time it was untracked, within the pagination limit.
+
+For each country, the bot reads newest events back to its checkpoint in pages of up to 50, with at most 10 pages. It then posts the new events oldest first for that country. Events across different countries are not globally sorted by time. If the checkpoint cannot be found, or a cursor repeats, the bot logs an error, retains the old checkpoint, and posts no partial batch for that country.
+
+After Discord accepts each event post, the bot saves its message ID against the server and event ID. It advances the country checkpoint only after every event in that batch has a delivery record. This prevents normal retries and overlapping country feeds from reposting recorded events. A stop or save failure after Discord accepts a post but before its delivery record is saved can still cause a duplicate. Run one feed-enabled process per server.
+
+### Readable event messages
+
+Each post contains a readable title, the event’s creation timestamp rendered in the reader’s Discord time zone, and a Tracked line. Unknown event types, incomplete fields, or unresolved country names use a generic event label and an Involved line where known names are available. The formatter uses the event payload instead of treating a list of countries as an explanation of what happened. It suppresses Discord mentions.
+
+| Event type | Title example or behavior |
+| --- | --- |
+| `countryMoneyTransfer` | Denmark transferred 2,000 to Nigeria |
+| `allianceMemberJoined` | Country joined Alliance |
+| `warDeclared` | Country A declared war on Country B |
+| `battleOpened / battleEnded` | Battle started or ended with the two countries |
+| `regionTransfer` | Country A transferred territory to Country B |
+| `Unknown or incomplete payload` | War Era event label, available involved countries, and tracked countries |
+
+The money-transfer formatter prefers `amount`, accepts `money` as a fallback, and groups thousands with commas. It preserves numeric fractions and does not add an assumed currency unit. A battle-ended message does not infer a winner.
+
+Country names are fetched when the first event needs them and cached for the lifetime of that feed process. Restart to refresh that cache after country-name changes. Unsupported payloads do not infer amounts, winners, alliance details, or region names. Delivery rows have no automatic retention cleanup and grow with recorded events.
+
+### API use and recovery
+
+The feed reads `event.getEventsPaginated` on the existing War Era API, using `countryId`, `limit: 50`, and an optional cursor. It resolves names through `country.getAllCountries`. Secrets and API endpoints are shared with the existing client.
+
+Unlike on-demand battle reports, the event feed makes background API and Appwrite requests. A normal cycle reads settings and checks each tracked country, using extra API pages when catching up. It reads a delivery row for each candidate event and writes delivery and checkpoint rows as needed. More tracked countries and a shorter interval increase network, CPU, and storage use. Errors are logged and a later scheduled cycle tries again. There is no separate rapid-retry loop or feed-specific posting quota.
+
+If sending a post or recording its delivery fails, the country checkpoint does not advance. A missing `feed-state` table is an error, rather than an empty country list. An unreadable settings row skips the cycle. Removing or clearing state rows can change replay behavior, so retain them for normal operation.
+
+If a checkpoint is no longer reachable within 10 pages, resolve the backlog or deliberately re-baseline that country with an understood loss of historical replay. The bot has no reset or backfill slash command. Long downtime can therefore require operator intervention. Delivery records are shared by server, not channel. Changing the destination does not replay recorded events.
+
+Source files include [feed commands](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/b38d98a773f8167f15654ca17f9c2b5caccaf94d/feed_commands.go), [polling and saved state](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/b38d98a773f8167f15654ca17f9c2b5caccaf94d/warera_feed.go), [event retrieval and formatting](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/b38d98a773f8167f15654ca17f9c2b5caccaf94d/warera_events.go), and [startup wiring](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/b38d98a773f8167f15654ca17f9c2b5caccaf94d/main.go).
+
+## Container configuration and checks
+
+The [Dockerfile](Dockerfile) builds with Go 1.27.3 and runs as `65532:65532` in `/app` on Debian Bookworm slim. The image bundles `welcome.png` and `departure.gif`. `/app` is writable for local template saves. Appwrite holds the saved role settings and feed state. Use runtime secrets for both API keys and the bot token.
+
+Run the image checks from the repository root in Ubuntu Bash or Windows PowerShell with Linux containers.
 
 ```sh
-docker build -t deep-state:v1.4-fix .
-docker run --rm --entrypoint test deep-state:v1.4-fix -r /app/welcome.png
-docker run --rm --entrypoint test deep-state:v1.4-fix -r /app/departure.gif
-docker run --rm --entrypoint test deep-state:v1.4-fix -w /app
+docker build -t deep-state:v1.5 .
+docker run --rm --entrypoint test deep-state:v1.5 -r /app/welcome.png
+docker run --rm --entrypoint test deep-state:v1.5 -r /app/departure.gif
+docker run --rm --entrypoint test deep-state:v1.5 -w /app
 ```
 
-1. Back up custom message templates and keep the existing Discord, Appwrite, and WARERA_API_KEY settings. This permission fix adds no environment variables, API scopes, Appwrite columns, or tables. Existing battle-settings rows remain valid.
-2. From dev/v1.4-fix, run go test ./... and the image checks. Merge the fix into main when ready, then match the running Northflank build to the resulting main commit. Use one running replica. Check Connected as Deep State and look for registration errors for both /deepstate and /battle.
-3. Remove Citizen access from /deepstate and any broad app-level override. Allow Citizen only on /battle in Discord Integrations. As an administrator, check /deepstate battle access and select role:@Citizen if needed. Use the same role in both settings and allow the report channel in Discord.
-4. Test a Citizen account without management permissions. It should see /battle report, receive a public report, and not see staff /deepstate commands. Confirm another reader sees the report. Check an ordinary member lacks report access and an administrator can still use staff commands. A Manage Server-only staff member should have text editing but no administrator actions.
-5. Request the same active battle after at least one minute for a trend. Restart and confirm the access role survives while trend history resets. Smoke-test welcomes, departures, Get Verified, join roles, text edits, and artwork. Publish the revised Citizen and staff instructions only after these checks pass.
+1. Keep the existing Discord, War Era, and Appwrite variables. Add DISCORD_FEED_CHANNEL_ID and the private deep-state/feed-state table with its value column. Confirm rows.read and rows.write, along with the existing artwork scopes. Back up custom message templates.
+2. Build from the intended source revision and use one feed-enabled process for the server. Keep warEraFeedInterval at 20 minutes. The bot must have View Channel and Send Messages in the feed channel. Ensure members intended to read the feed can access it.
+3. Use /deepstate feed list as an administrator, then add or remove countries as needed. Check for War Era feed baseline saved for a new country. Observe a later new event and compare its title, amount where present, creation time, and tracked-country labels with the game feed.
+4. Restart the bot and confirm tracked countries persist and already recorded events are not normally reposted. Test access with a non-admin account. Verify /battle report, welcomes, departures, Get Verified, join roles, text editing, and artwork still work.
 
-### Verify the permission fix
+Run `go test ./...` with `WARERA_API_KEY` unset for checks that skip the live event test. With the key set, `TestKenyaEventsLive` makes real War Era requests. Use `go test -run TestKenyaEventsLive -v` for its event and baseline checks and formatted preview. It does not send Discord messages or write Appwrite feed state.
 
-| Account or condition | Expected behavior after deployment |
-| --- | --- |
-| Citizen without management permissions | `/battle report` is available through its override. Staff `/deepstate` commands remain hidden. |
-| Administrator | Reports and all staff settings remain usable. |
-| Manage Server only, no battle role | Text editing and staff help work. Reports and administrator actions are not authorized by Manage Server alone. |
-| Member without the saved role or Administrator | No report access. If Discord permits the invocation accidentally, Deep State denies it privately before API requests. |
-| Report request succeeds | The report is public to channel readers. Settings and validation or permission errors are private. |
-| Restart | Saved battle role loads from Appwrite. Trend history starts fresh. |
+For a quick local feed test, `warEraFeedInterval` can temporarily use 30 seconds. Restore `20 * time.Minute` before building the normal image. Changing the interval requires a rebuild or a new `go run .`. It cannot be changed through environment variables or a slash command.
 
-If `/battle` is missing, check the running SHA, guild ID, `Could not register /battle` logs, and its command-specific override. If staff commands remain visible to Citizen, check for a remaining `/deepstate` or app-wide allow and management permissions inherited through another role. If a visible report command is denied, match the member’s role to `/deepstate battle access` and check Appwrite loading. Neither setting synchronizes the other.
+If `/battle` or the feed commands are missing, inspect `Could not register /battle` and `Could not register /deepstate` logs and the configured server ID. The process continues after registration errors. If the feed is silent, check `DISCORD_FEED_CHANNEL_ID`, both API configurations, `feed-state`, tracked countries, channel permissions, and baseline logs. A first baseline produces no historical posts. For errors, inspect `Could not load tracked countries` or `War Era feed poll failed`.
 
-The startup update replaces the old report subcommand in the configured guild. If `/deepstate battle report` remains in the picker, verify the new image registered successfully and reopen Discord. The fix does not automatically delete unrelated legacy or global commands.
-
-Tests and production smoke checks for `c0a0d17` are still to be recorded. The 21 November report screenshots predate this permission fix and do not verify the new command visibility.
-
-To roll back, redeploy the actual last verified image and restore its runtime settings. Keep Citizen’s `/deepstate` override disabled even if the rollback restores the combined command. Retain Appwrite rows and backed-up templates. Restarting clears battle trend baselines.
+Keep custom `messages-{guildID}.json` files backed up or use durable storage for them. An image replacement does not preserve an unmounted container file. Retain the Appwrite tables, especially `feed-state`, when changing images. A restart clears battle trend baselines and the feed’s country-name cache, while recorded feed checkpoints and deliveries remain in Appwrite.
 
 ## References
 
