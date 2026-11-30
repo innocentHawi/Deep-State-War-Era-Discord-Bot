@@ -194,6 +194,26 @@ func main() {
 		}
 	}()
 
+	// Enable the feed only when a destination channel and both API connections are configured.
+	if feedChannelID := os.Getenv("DISCORD_FEED_CHANNEL_ID"); feedChannelID != "" {
+		if warEra == nil || remoteArtwork == nil {
+			log.Print("War Era feed requires WARERA_API_KEY and Appwrite")
+		} else {
+			// Run polling in the background with a context that shutdown can cancel.
+			feedCtx, stopFeed := context.WithCancel(context.Background())
+			feedDone := make(chan struct{})
+			go func() {
+				defer close(feedDone)
+				runWarEraFeed(feedCtx, session, warEra, remoteArtwork, guildID, feedChannelID)
+			}()
+			// Cancel and wait for the feed before the earlier defer closes Discord.
+			defer func() {
+				stopFeed()
+				<-feedDone
+			}()
+		}
+	}
+
 	// Register /deepstate in the configured server after connecting to Discord.
 	// A registration failure is logged while the bot continues running.
 	if _, err := session.ApplicationCommandCreate(
