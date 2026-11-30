@@ -162,6 +162,8 @@ func main() {
 	command.Options = append(command.Options,
 		mediaCommandGroup(),
 		roleCommandGroup(),
+		// Let administrators manage the feed's saved country list.
+		feedCommandGroup(),
 		// Keep battle access settings under /deepstate.
 		battleGroup,
 		&discordgo.ApplicationCommandOption{
@@ -177,6 +179,7 @@ func main() {
 		onTextEdit(s, event, guildID, textStore)
 		onMediaCommand(s, event, guildID, remoteArtwork, rotation)
 		onRoleCommand(s, event, guildID, joinRoles, remoteArtwork)
+		onFeedCommand(s, event, guildID, warEra, remoteArtwork)
 		// Route access settings and reports separately; each handler checks its own subcommand.
 		onBattleAccessCommand(s, event, guildID, remoteArtwork, battleAccess)
 		onBattleCommand(s, event, guildID, warEra, battleAccess)
@@ -193,6 +196,26 @@ func main() {
 			log.Printf("Could not close Discord session: %v", err)
 		}
 	}()
+
+	// Enable the feed only when a destination channel and both API connections are configured.
+	if feedChannelID := os.Getenv("DISCORD_FEED_CHANNEL_ID"); feedChannelID != "" {
+		if warEra == nil || remoteArtwork == nil {
+			log.Print("War Era feed requires WARERA_API_KEY and Appwrite")
+		} else {
+			// Run polling in the background with a context that shutdown can cancel.
+			feedCtx, stopFeed := context.WithCancel(context.Background())
+			feedDone := make(chan struct{})
+			go func() {
+				defer close(feedDone)
+				runWarEraFeed(feedCtx, session, warEra, remoteArtwork, guildID, feedChannelID)
+			}()
+			// Cancel and wait for the feed before the earlier defer closes Discord.
+			defer func() {
+				stopFeed()
+				<-feedDone
+			}()
+		}
+	}
 
 	// Register /deepstate in the configured server after connecting to Discord.
 	// A registration failure is logged while the bot continues running.

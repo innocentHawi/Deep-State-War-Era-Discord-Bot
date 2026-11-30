@@ -30,6 +30,7 @@ type appwriteArtwork struct {
 	quotaRowsURL          string               // Appwrite rows endpoint used to reserve daily artwork-change slots.
 	joinRoleRowsURL       string               // Appwrite rows endpoint for saved join-role settings.
 	battleSettingsRowsURL string               // Appwrite rows endpoint for saved battle settings.
+	feedStateRowsURL      string               // Appwrite rows endpoint for saved feed state.
 	mediaWriteMu          sync.Mutex           // Protect the per-user cooldown map from concurrent commands.
 	mediaWriteAfter       map[string]time.Time // Earliest next write attempt for each user.
 }
@@ -76,8 +77,10 @@ func appwriteArtworkFromEnv() (*appwriteArtwork, error) {
 		joinRoleRowsURL: endpoint + "/tablesdb/deep-state/tables/join-role-settings/rows",
 		// Store battle settings in their dedicated Appwrite table.
 		battleSettingsRowsURL: endpoint + "/tablesdb/deep-state/tables/battle-settings/rows",
-		projectID:             projectID,
-		apiKey:                apiKey,
+		// Store feed state in its dedicated Appwrite table.
+		feedStateRowsURL: endpoint + "/tablesdb/deep-state/tables/feed-state/rows",
+		projectID:        projectID,
+		apiKey:           apiKey,
 		client: &http.Client{
 			// Limit each request to five seconds, including reading its response body.
 			Timeout: 30 * time.Second,
