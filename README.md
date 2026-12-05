@@ -2,7 +2,14 @@
 
 Deep State is a Go Discord bot for the Kenyan War Era community. It welcomes members with artwork, posts departure notices, assigns starter roles, provides battle reports, and publishes an automatic country-event feed.
 
-**Version 1.5 documentation · 30 November 2026.** Covers [`dev/v1.5` at `b38d98a`](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/commit/b38d98a773f8167f15654ca17f9c2b5caccaf94d). This update adds configurable country-event feeds, durable checkpoints and delivery records, and readable event messages.
+**Version 1.5.1 documentation · 5 December 2026.** Covers [`dev/v1.5.1` at `5856f66`](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/commit/5856f66372ded495ad9263c913ff6e7bb0cdb0d1). This update expands readable feed messages and adds seven-day delivery-record expiry with bounded cleanup. Existing feed commands, 20-minute polling, and saved country checkpoints continue to apply.
+
+## What changed in v1.5.1
+
+- Readable messages now cover alliance departures, defensive pacts formed or ended, peace agreements, and region liberation.
+- Treasury transfers retain known direction when the amount is missing, or name the two countries without guessing direction or amount.
+- New delivery rows expire after seven days and become eligible for cleanup in batches of up to 100. Settings and country checkpoints have no expiry.
+- No new slash commands or environment variables are introduced. Existing installations need the optional `expires_at` column in `feed-state`.
 
 ## Features
 
@@ -18,7 +25,7 @@ Deep State is a Go Discord bot for the Kenyan War Era community. It welcomes mem
 | Join roles | Assigns configured starter roles to new human members. |
 | Command help | Opens a private staff menu with clickable commands. Citizens use `/battle report` directly. |
 | Battle reports | Publishes battle and active-round snapshots, with optional trends and finish scenarios, for requests from administrators or the selected battle role. |
-| War Era feed | Checks tracked countries every 20 minutes and posts new events with readable titles. Administrators manage the country list in Discord. |
+| War Era feed | Checks tracked countries every 20 minutes and posts new events with readable titles. Administrators manage the country list in Discord; expired delivery records are cleaned up in bounded batches. |
 
 ## Run locally
 
@@ -275,7 +282,7 @@ Each report has a shared 25-second deadline. HTTP requests have a 15-second time
 
 Known wording issue. The successful battle access save reply still says reports remain private. That sentence is stale. Authorized reports are public in the request channel. The settings reply itself is private. Correcting the confirmation text remains a code follow-up.
 
-Fix implementation is in [registration](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/b38d98a773f8167f15654ca17f9c2b5caccaf94d/main.go), [help](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/b38d98a773f8167f15654ca17f9c2b5caccaf94d/command_help.go), and [commands](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/b38d98a773f8167f15654ca17f9c2b5caccaf94d/battle_commands.go), [access settings](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/b38d98a773f8167f15654ca17f9c2b5caccaf94d/battle_access.go), [trend history](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/b38d98a773f8167f15654ca17f9c2b5caccaf94d/battle_history.go), [round statistics](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/b38d98a773f8167f15654ca17f9c2b5caccaf94d/battle_round_report.go), [finish scenarios](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/b38d98a773f8167f15654ca17f9c2b5caccaf94d/battle_round_projection.go), and the [API client](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/b38d98a773f8167f15654ca17f9c2b5caccaf94d/warera_api.go).
+Fix implementation is in [registration](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/5856f66372ded495ad9263c913ff6e7bb0cdb0d1/main.go), [help](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/5856f66372ded495ad9263c913ff6e7bb0cdb0d1/command_help.go), and [commands](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/5856f66372ded495ad9263c913ff6e7bb0cdb0d1/battle_commands.go), [access settings](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/5856f66372ded495ad9263c913ff6e7bb0cdb0d1/battle_access.go), [trend history](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/5856f66372ded495ad9263c913ff6e7bb0cdb0d1/battle_history.go), [round statistics](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/5856f66372ded495ad9263c913ff6e7bb0cdb0d1/battle_round_report.go), [finish scenarios](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/5856f66372ded495ad9263c913ff6e7bb0cdb0d1/battle_round_projection.go), and the [API client](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/5856f66372ded495ad9263c913ff6e7bb0cdb0d1/warera_api.go).
 
 ## War Era country-event feed
 
@@ -283,9 +290,9 @@ Fix implementation is in [registration](https://github.com/innocentHawi/Deep-Sta
 
 Set DISCORD_FEED_CHANNEL_ID to a text channel in the configured server. The feed starts only when that value is non-empty and both WARERA_API_KEY and the shared Appwrite client are configured. Keep all four APPWRITE_* variables set, including the bucket ID. Leave the feed channel unset or empty to disable automatic feed polling. Feed administration commands still require War Era and Appwrite, even for list.
 
-In Appwrite TablesDB database `deep-state`, create a private table with ID `feed-state`. Add a required string column `value` (Varchar, size 4096), with Array disabled and no default. Keep public table permissions empty. The server key needs rows.read and rows.write in addition to the existing artwork scopes. The bot creates its rows automatically.
+In Appwrite TablesDB database `deep-state`, create a private table with ID `feed-state`. Keep the required string column `value` (Varchar, size 4096), with Array disabled and no default. Add `expires_at` as an **optional Datetime** column, with Array disabled and no default. It must be optional so settings, checkpoints, and legacy deliveries can omit it. A key index on `expires_at` is recommended for the cleanup filter. Keep public table permissions empty. The server key needs rows.read and rows.write in addition to the existing artwork scopes. The bot creates its rows automatically.
 
-One settings row stores the tracked-country ID list as JSON text. Country checkpoint rows store the last handled event ID. Delivery rows store Discord message IDs for recorded posts. Row IDs are stable 32-character hashes derived from the record kind, Discord server ID, and country or event ID. Keep this table when restarting or replacing a container.
+One settings row stores the tracked-country ID list as JSON text. Country checkpoint rows store the last handled event ID. Delivery rows store Discord message IDs for recorded posts. Row IDs are stable 32-character hashes derived from the record kind, Discord server ID, and country or event ID. Keep this table when restarting or replacing a container. See the retention section before migrating or deleting old rows.
 
 Give the bot **View Channel** and **Send Messages** in the feed channel. Feed posts are text messages. PNG/GIF welcome permissions continue to apply to the welcome channel. Members can read the feed without permission to run staff commands.
 
@@ -319,20 +326,50 @@ After Discord accepts each event post, the bot saves its message ID against the 
 
 ### Readable event messages
 
-Each post contains a readable title, the event’s creation timestamp rendered in the reader’s Discord time zone, and a Tracked line. Unknown event types, incomplete fields, or unresolved country names use a generic event label and an Involved line where known names are available. The formatter uses the event payload instead of treating a list of countries as an explanation of what happened. It suppresses Discord mentions.
+Each post contains a readable title, the event’s creation time in the reader’s Discord time zone, and a Tracked line. When a detailed title cannot be built, the bot uses a generic event label and lists known involved countries. Discord mentions are suppressed.
 
 | Event type | Title example or behavior |
 | --- | --- |
 | `countryMoneyTransfer` | Denmark transferred 2,000 to Nigeria |
 | `allianceMemberJoined` | Country joined Alliance |
+| `allianceMemberLeft` | Country left Alliance; partial details use Country left an alliance or A member left Alliance |
+| `defensivePactFormed` | Country A and Country B formed a defensive pact |
+| `defensivePactBroken` | Defensive pact between Country A and Country B ended |
+| `peaceMade` | Country A and Country B made peace |
+| `regionLiberated` | Region liberated in a conflict involving Country A and Country B |
 | `warDeclared` | Country A declared war on Country B |
 | `battleOpened / battleEnded` | Battle started or ended with the two countries |
 | `regionTransfer` | Country A transferred territory to Country B |
-| `Unknown or incomplete payload` | War Era event label, available involved countries, and tracked countries |
+| `Unknown or unresolved payload` | Generic event label, known involved countries, and tracked countries |
 
-The money-transfer formatter prefers `amount`, accepts `money` as a fallback, and groups thousands with commas. It preserves numeric fractions and does not add an assumed currency unit. A battle-ended message does not infer a winner.
+Money transfers prefer `amount`, accept `money` as a fallback, preserve fractions and zero, and use comma-separated thousands without inventing a currency unit. When both endpoints are known but the amount is absent, the title says “Country A transferred money to Country B.” If endpoint details are missing, exactly two distinct, known associated countries can produce “Treasury transfer between Country A and Country B,” without assuming direction or amount.
 
-Country names are fetched when the first event needs them and cached for the lifetime of that feed process. Restart to refresh that cache after country-name changes. Unsupported payloads do not infer amounts, winners, alliance details, or region names. Delivery rows have no automatic retention cleanup and grow with recorded events.
+Pact, peace, liberation, and pair-based transfer messages require exactly two distinct country IDs whose names both resolve. Otherwise the generic fallback remains. Pair order does not identify an initiator. Liberation messages do not infer the region or liberating side, and battle-ended messages do not infer a winner.
+
+Country names are fetched when the first event needs them and cached for the lifetime of that feed process. Restart to refresh that cache after country-name changes. Unsupported payloads do not infer amounts, winners, alliance details, or region names. New delivery rows use the retention policy below; existing rows without an expiry remain until deliberately migrated.
+
+### Seven-day delivery retention
+
+New delivery records receive expires_at seven days after the bot records the Discord post, using a UTC RFC3339 timestamp. The expiry is based on delivery time, not the event’s creation time. Country settings and checkpoints are saved without an expiry. Cleanup deletes Appwrite delivery rows only; messages already sent to Discord stay in their channels.
+
+Cleanup becomes eligible after the first startup polling cycle. After a successful cleanup, the same process waits at least 24 hours before trying again. Each run has a one-minute deadline and requests at most 100 expired rows, then deletes them sequentially. A successful run stops after that one batch, even when more expired rows remain. A restart makes cleanup eligible again. This is a bot task, not an Appwrite automatic TTL policy or a midnight schedule.
+
+A failed run logs the number already deleted and can retry on the next polling cycle. A successful zero-row run also starts the 24-hour wait and produces no success log. The query uses expires_at <= the cleanup time; the code also skips returned rows with no ID, no expiry, or a future expiry. Cleanup is attempted while the feed loop runs, even if a country poll fails or the tracked list is empty. Disabling the feed stops its cleanup task.
+
+Seven days is the eligibility age, not a strict maximum storage age. Daily scheduling, downtime, failures, and the 100-row batch limit can leave expired rows longer; sustained expiry above 100 rows per day can grow a backlog. This reduces retained Appwrite database rows, not Discord history or a measured amount of Go process memory.
+
+Keeping checkpoints prevents ordinary restart replay of older events after their delivery rows expire. Once a delivery row is deleted, however, it no longer protects that event if a lagging or re-added country encounters it again. Retain checkpoints and one feed-enabled process per server. A failed delivery save after Discord accepts a post can still cause a duplicate.
+
+### Update an existing feed-state table
+
+1. Keep the `value` column and existing state rows. Add optional Datetime `expires_at`, Array off, no default; wait for the column to become available. Add a key index on it for efficient expiry filtering.
+2. Keep the server key’s `rows.read` and `rows.write` scopes, plus existing artwork scopes. The bot uses the same key to list and delete expired rows. Do not add public table permissions.
+3. Confirm new delivery rows contain a UTC `expires_at` about seven days after recording, while country settings and checkpoints leave it empty.
+4. Check cleanup logs and verify that Discord messages and current settings/checkpoints remain. No slash command, extra environment variable, or external scheduler is needed.
+
+Existing delivery rows without expires_at are not backfilled by this update and are not selected for automatic cleanup. Do not clear feed-state or delete rows just because their IDs are hashes. Identify record types using the source’s feedRowID(kind, guildID, id) calculation and cross-check value: settings hold a JSON country-ID list, checkpoints hold War Era event IDs, and deliveries hold Discord message IDs. Before any manual migration, back up the table. For confirmed legacy deliveries, assigning expires_at as the row’s original delivery time plus seven days lets normal cleanup handle them. Leave expires_at empty on settings and checkpoints; do not remove unclassified rows.
+
+For schema and indexing guidance, see [Appwrite TablesDB columns and indexes](https://appwrite.io/docs/products/databases/tablesdb/tables).
 
 ### API use and recovery
 
@@ -340,11 +377,11 @@ The feed reads `event.getEventsPaginated` on the existing War Era API, using `co
 
 Unlike on-demand battle reports, the event feed makes background API and Appwrite requests. A normal cycle reads settings and checks each tracked country, using extra API pages when catching up. It reads a delivery row for each candidate event and writes delivery and checkpoint rows as needed. More tracked countries and a shorter interval increase network, CPU, and storage use. Errors are logged and a later scheduled cycle tries again. There is no separate rapid-retry loop or feed-specific posting quota.
 
-If sending a post or recording its delivery fails, the country checkpoint does not advance. A missing `feed-state` table is an error, rather than an empty country list. An unreadable settings row skips the cycle. Removing or clearing state rows can change replay behavior, so retain them for normal operation.
+If sending a post or recording its delivery fails, the country checkpoint does not advance. A missing `feed-state` table is an error, rather than an empty country list. An unreadable settings row skips the cycle. Removing or clearing state rows can change replay behavior, so preserve settings and checkpoints and use the delivery-retention policy for cleanup.
 
-If a checkpoint is no longer reachable within 10 pages, resolve the backlog or deliberately re-baseline that country with an understood loss of historical replay. The bot has no reset or backfill slash command. Long downtime can therefore require operator intervention. Delivery records are shared by server, not channel. Changing the destination does not replay recorded events.
+If a checkpoint is no longer reachable within 10 pages, resolve the backlog or deliberately re-baseline that country with an understood loss of historical replay. The bot has no reset or backfill slash command. Long downtime can therefore require operator intervention. Delivery records are shared by server, not channel. Changing the destination does not by itself replay events already behind the saved checkpoints. Delivery records apply across channels while retained.
 
-Source files include [feed commands](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/b38d98a773f8167f15654ca17f9c2b5caccaf94d/feed_commands.go), [polling and saved state](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/b38d98a773f8167f15654ca17f9c2b5caccaf94d/warera_feed.go), [event retrieval and formatting](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/b38d98a773f8167f15654ca17f9c2b5caccaf94d/warera_events.go), and [startup wiring](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/b38d98a773f8167f15654ca17f9c2b5caccaf94d/main.go).
+Source files include [feed commands](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/5856f66372ded495ad9263c913ff6e7bb0cdb0d1/feed_commands.go), [polling and saved state](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/5856f66372ded495ad9263c913ff6e7bb0cdb0d1/warera_feed.go), [event retrieval and formatting](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/5856f66372ded495ad9263c913ff6e7bb0cdb0d1/warera_events.go), and [startup wiring](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/5856f66372ded495ad9263c913ff6e7bb0cdb0d1/main.go).
 
 ## Container configuration and checks
 
@@ -353,22 +390,24 @@ The [Dockerfile](Dockerfile) builds with Go 1.27.3 and runs as `65532:65532` in 
 Run the image checks from the repository root in Ubuntu Bash or Windows PowerShell with Linux containers.
 
 ```sh
-docker build -t deep-state:v1.5 .
-docker run --rm --entrypoint test deep-state:v1.5 -r /app/welcome.png
-docker run --rm --entrypoint test deep-state:v1.5 -r /app/departure.gif
-docker run --rm --entrypoint test deep-state:v1.5 -w /app
+docker build -t deep-state:v1.5.1 .
+docker run --rm --entrypoint test deep-state:v1.5.1 -r /app/welcome.png
+docker run --rm --entrypoint test deep-state:v1.5.1 -r /app/departure.gif
+docker run --rm --entrypoint test deep-state:v1.5.1 -w /app
 ```
 
-1. Keep the existing Discord, War Era, and Appwrite variables. Add DISCORD_FEED_CHANNEL_ID and the private deep-state/feed-state table with its value column. Confirm rows.read and rows.write, along with the existing artwork scopes. Back up custom message templates.
+1. Keep the existing Discord, War Era, and Appwrite variables. Keep DISCORD_FEED_CHANNEL_ID and deep-state/feed-state. Confirm the required value column and add optional Datetime expires_at with no default; preserve existing settings and checkpoints. Confirm rows.read and rows.write, along with the existing artwork scopes. Back up custom message templates.
 2. Build from the intended source revision and use one feed-enabled process for the server. Keep warEraFeedInterval at 20 minutes. The bot must have View Channel and Send Messages in the feed channel. Ensure members intended to read the feed can access it.
 3. Use /deepstate feed list as an administrator, then add or remove countries as needed. Check for War Era feed baseline saved for a new country. Observe a later new event and compare its title, amount where present, creation time, and tracked-country labels with the game feed.
-4. Restart the bot and confirm tracked countries persist and already recorded events are not normally reposted. Test access with a non-admin account. Verify /battle report, welcomes, departures, Get Verified, join roles, text editing, and artwork still work.
+4. Check new delivery expiry values and cleanup logs. Restart the bot and confirm tracked countries persist and already recorded events are not normally reposted. Test access with a non-admin account. Verify /battle report, welcomes, departures, Get Verified, join roles, text editing, and artwork still work.
 
 Run `go test ./...` with `WARERA_API_KEY` unset for checks that skip the live event test. With the key set, `TestKenyaEventsLive` makes real War Era requests. Use `go test -run TestKenyaEventsLive -v` for its event and baseline checks and formatted preview. It does not send Discord messages or write Appwrite feed state.
 
 For a quick local feed test, `warEraFeedInterval` can temporarily use 30 seconds. Restore `20 * time.Minute` before building the normal image. Changing the interval requires a rebuild or a new `go run .`. It cannot be changed through environment variables or a slash command.
 
 If `/battle` or the feed commands are missing, inspect `Could not register /battle` and `Could not register /deepstate` logs and the configured server ID. The process continues after registration errors. If the feed is silent, check `DISCORD_FEED_CHANNEL_ID`, both API configurations, `feed-state`, tracked countries, channel permissions, and baseline logs. A first baseline produces no historical posts. For errors, inspect `Could not load tracked countries` or `War Era feed poll failed`.
+
+For cleanup failures, inspect `War Era feed cleanup failed after deleting N rows`. Confirm `expires_at` exists, is optional Datetime with no default, and the API key can list and delete rows. Successful non-empty cleanup logs `War Era feed cleanup deleted N expired delivery rows`. A silent success can mean no expired rows. A large table can include permanent settings/checkpoints, legacy rows without expiry, and expired rows awaiting later batches; do not bulk-delete it.
 
 Keep custom `messages-{guildID}.json` files backed up or use durable storage for them. An image replacement does not preserve an unmounted container file. Retain the Appwrite tables, especially `feed-state`, when changing images. A restart clears battle trend baselines and the feed’s country-name cache, while recorded feed checkpoints and deliveries remain in Appwrite.
 

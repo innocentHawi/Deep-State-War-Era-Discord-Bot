@@ -10,6 +10,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"slices"
 	"time"
 
@@ -63,13 +64,28 @@ func (a *appwriteArtwork) feedState(
 	return "", fmt.Errorf("Appwrite feed read returned HTTP %d", res.StatusCode)
 }
 
-// saveFeedState creates or updates a row's value with a checkpoint or Discord message ID.
+// saveFeedState saves settings or checkpoints without adding a delivery expiry.
 func (a *appwriteArtwork) saveFeedState(
 	ctx context.Context, rowID, value string,
 ) error {
-	body, err := json.Marshal(map[string]map[string]string{
-		"data": {"value": value},
+	return a.saveFeedRow(ctx, rowID, map[string]string{"value": value})
+}
+
+// saveFeedDelivery records the Discord post with an expiry seven days from now.
+func (a *appwriteArtwork) saveFeedDelivery(
+	ctx context.Context, rowID, messageID string,
+) error {
+	return a.saveFeedRow(ctx, rowID, map[string]string{
+		"value":      messageID,
+		"expires_at": time.Now().UTC().Add(7 * 24 * time.Hour).Format(time.RFC3339),
 	})
+}
+
+// saveFeedRow shares the JSON encoding and Appwrite save request for feed records.
+func (a *appwriteArtwork) saveFeedRow(
+	ctx context.Context, rowID string, fields map[string]string,
+) error {
+	body, err := json.Marshal(map[string]map[string]string{"data": fields})
 	if err != nil {
 		return err
 	}
@@ -103,6 +119,76 @@ func (a *appwriteArtwork) feedStateRequest(
 		req.Header.Set("Content-Type", "application/json")
 	}
 	return a.client.Do(req)
+}
+
+// pruneExpiredFeedDeliveries deletes up to one hundred expired records per call.
+func (a *appwriteArtwork) pruneExpiredFeedDeliveries(
+	ctx context.Context, now time.Time,
+) (int, error) {
+	// Request rows whose expiry has passed, with a bounded batch size.
+	query := url.Values{}
+	filter, err := json.Marshal(struct {
+		Method    string   `json:"method"`
+		Attribute string   `json:"attribute"`
+		Values    []string `json:"values"`
+	}{
+		Method:    "lessThanEqual",
+		Attribute: "expires_at",
+		Values:    []string{now.UTC().Format(time.RFC3339)},
+	})
+	if err != nil {
+		return 0, err
+	}
+	query.Add("queries[]", string(filter))
+	query.Add("queries[]", `{"method":"limit","values":[100]}`)
+
+	req, err := http.NewRequestWithContext(
+		ctx, http.MethodGet, a.feedStateRowsURL+"?"+query.Encode(), nil,
+	)
+	if err != nil {
+		return 0, err
+	}
+	req.Header.Set("X-Appwrite-Project", a.projectID)
+	req.Header.Set("X-Appwrite-Key", a.apiKey)
+
+	res, err := a.client.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer res.Body.Close()
+
+	if res.StatusCode != http.StatusOK {
+		return 0, fmt.Errorf("list expired feed rows: HTTP %d", res.StatusCode)
+	}
+
+	// Limit response decoding to 2 MiB and retain expiry presence for defensive checks.
+	var page struct {
+		Rows []struct {
+			ID        string     `json:"$id"`
+			ExpiresAt *time.Time `json:"expires_at"`
+		} `json:"rows"`
+	}
+	if err := json.NewDecoder(io.LimitReader(res.Body, 2<<20)).Decode(&page); err != nil {
+		return 0, err
+	}
+
+	deleted := 0
+	for _, row := range page.Rows {
+		// Never delete rows without an ID or expiry, or those whose expiry is still in the future.
+		if row.ID == "" || row.ExpiresAt == nil || row.ExpiresAt.After(now) {
+			continue
+		}
+		res, err := a.feedStateRequest(ctx, http.MethodDelete, row.ID, nil)
+		if err != nil {
+			return deleted, err
+		}
+		res.Body.Close()
+		if res.StatusCode != http.StatusNoContent {
+			return deleted, fmt.Errorf("delete expired feed row %s: HTTP %d", row.ID, res.StatusCode)
+		}
+		deleted++
+	}
+	return deleted, nil
 }
 
 // runWarEraFeed polls the saved tracked countries until canceled. Run one feed-enabled instance per server.
@@ -186,7 +272,7 @@ func runWarEraFeed(
 				return fmt.Errorf("post event %s: %w", event.ID, err)
 			}
 			// A stop or save failure after Discord accepts the post can still cause a duplicate on retry.
-			if err := store.saveFeedState(ctx, deliveryRow, msg.ID); err != nil {
+			if err := store.saveFeedDelivery(ctx, deliveryRow, msg.ID); err != nil {
 				return fmt.Errorf("record Discord message %s: %w", msg.ID, err)
 			}
 		}
@@ -201,6 +287,8 @@ func runWarEraFeed(
 		return nil
 	}
 
+	// A zero timestamp makes cleanup eligible on the first polling cycle.
+	var lastFeedCleanup time.Time
 	for {
 		// Reload settings each cycle so country changes take effect without restarting.
 		// Removed countries retain their checkpoints and resume from them if added again.
@@ -223,6 +311,24 @@ func runWarEraFeed(
 				cancelPoll()
 				if err != nil && ctx.Err() == nil {
 					log.Printf("War Era feed poll failed for %s: %v", countryID, err)
+				}
+			}
+		}
+
+		// After country polls, prune expired deliveries at most once per day after success.
+		// Failures leave the timestamp unchanged so the next cycle can retry.
+		now := time.Now()
+		if ctx.Err() == nil && now.Sub(lastFeedCleanup) >= 24*time.Hour {
+			cleanupCtx, cancel := context.WithTimeout(ctx, time.Minute)
+			deleted, err := store.pruneExpiredFeedDeliveries(cleanupCtx, now)
+			cancel()
+
+			if err != nil {
+				log.Printf("War Era feed cleanup failed after deleting %d rows: %v", deleted, err)
+			} else {
+				lastFeedCleanup = now
+				if deleted > 0 {
+					log.Printf("War Era feed cleanup deleted %d expired delivery rows", deleted)
 				}
 			}
 		}

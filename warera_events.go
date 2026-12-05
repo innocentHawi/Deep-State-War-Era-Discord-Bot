@@ -165,15 +165,71 @@ func formatWarEraEvent(
 			if amount == nil {
 				amount = data.Money
 			}
-			if from != "" && to != "" && amount != nil {
+			switch {
+			case from != "" && to != "" && amount != nil:
+				// Show the direction and amount when all transfer details are available.
 				title = fmt.Sprintf("%s transferred %s to %s",
 					from, formatFeedAmount(*amount), to)
 				detailed = true
+
+			case from != "" && to != "":
+				// Keep the known transfer direction even when the amount is missing.
+				title = fmt.Sprintf("%s transferred money to %s", from, to)
+				detailed = true
+
+			default:
+				// Name the country pair without guessing the transfer direction or amount.
+				first, second := feedCountryPair(event.Countries, countryNames)
+				if first != "" {
+					title = fmt.Sprintf("Treasury transfer between %s and %s", first, second)
+					detailed = true
+				}
 			}
 
 		case "allianceMemberJoined":
 			if country := countryNames[data.Country]; country != "" && data.AllianceName != "" {
 				title = fmt.Sprintf("%s joined %s", country, data.AllianceName)
+				detailed = true
+			}
+
+		case "allianceMemberLeft":
+			// Use whichever confirmed details are available without guessing the missing member or alliance.
+			country := countryNames[data.Country]
+			switch {
+			case country != "" && data.AllianceName != "":
+				title = fmt.Sprintf("%s left %s", country, data.AllianceName)
+				detailed = true
+			case country != "":
+				title = fmt.Sprintf("%s left an alliance", country)
+				detailed = true
+			case data.AllianceName != "":
+				title = fmt.Sprintf("A member left %s", data.AllianceName)
+				detailed = true
+			}
+
+		case "defensivePactBroken", "defensivePactFormed", "peaceMade":
+			// Pair-based wording names both countries without assuming who initiated the event.
+			first, second := feedCountryPair(event.Countries, countryNames)
+			if first != "" {
+				switch data.Type {
+				case "defensivePactBroken":
+					title = fmt.Sprintf("Defensive pact between %s and %s ended", first, second)
+				case "defensivePactFormed":
+					title = fmt.Sprintf("%s and %s formed a defensive pact", first, second)
+				case "peaceMade":
+					title = fmt.Sprintf("%s and %s made peace", first, second)
+				}
+				detailed = true
+			}
+
+		case "regionLiberated":
+			// The country pair identifies the conflict without assigning the liberation to either side.
+			first, second := feedCountryPair(event.Countries, countryNames)
+			if first != "" {
+				title = fmt.Sprintf(
+					"Region liberated in a conflict involving %s and %s",
+					first, second,
+				)
 				detailed = true
 			}
 
@@ -221,6 +277,20 @@ func formatWarEraEvent(
 		post += "\nTracked: " + strings.Join(trackedCountryNames, ", ")
 	}
 	return post
+}
+
+// feedCountryPair resolves exactly two distinct countries with known names.
+// The returned order does not imply which country initiated an event.
+func feedCountryPair(ids []string, names map[string]string) (string, string) {
+	if len(ids) != 2 || ids[0] == ids[1] {
+		return "", ""
+	}
+
+	first, second := names[ids[0]], names[ids[1]]
+	if first == "" || second == "" {
+		return "", ""
+	}
+	return first, second
 }
 
 // formatFeedAmount adds thousands separators while preserving the formatted sign and fraction.
