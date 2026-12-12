@@ -164,6 +164,8 @@ func main() {
 		roleCommandGroup(),
 		// Let administrators manage the feed's saved country list.
 		feedCommandGroup(),
+		// Register administrator commands for the server's saved military units.
+		unitSettingsCommandGroup(),
 		// Keep battle access settings under /deepstate.
 		battleGroup,
 		&discordgo.ApplicationCommandOption{
@@ -173,6 +175,15 @@ func main() {
 		},
 	)
 
+	// Configure readiness access using the officer role, channel, and existing API connections.
+	readiness := &unitReadiness{
+		guildID:       guildID,
+		officerRoleID: strings.TrimSpace(os.Getenv("DISCORD_UNIT_OFFICER_ROLE_ID")),
+		channelID:     strings.TrimSpace(os.Getenv("DISCORD_UNIT_CHANNEL_ID")),
+		api:           warEra,
+		store:         remoteArtwork,
+	}
+
 	// Register command handlers, including the interactive help browser.
 	session.AddHandler(func(s *discordgo.Session, event *discordgo.InteractionCreate) {
 		// Each handler checks the command path and ignores commands it does not handle.
@@ -180,6 +191,9 @@ func main() {
 		onMediaCommand(s, event, guildID, remoteArtwork, rotation)
 		onRoleCommand(s, event, guildID, joinRoles, remoteArtwork)
 		onFeedCommand(s, event, guildID, warEra, remoteArtwork)
+		onUnitSettingsCommand(s, event, guildID, warEra, remoteArtwork)
+		// Route readiness requests and registered-unit autocomplete through the same instance.
+		readiness.handle(s, event)
 		// Route access settings and reports separately; each handler checks its own subcommand.
 		onBattleAccessCommand(s, event, guildID, remoteArtwork, battleAccess)
 		onBattleCommand(s, event, guildID, warEra, battleAccess)
@@ -230,6 +244,15 @@ func main() {
 		session.State.User.ID, guildID, battleReportCommand,
 	); err != nil {
 		log.Printf("Could not register /battle: %v", err)
+	}
+
+	// Register /unit only when its officer role, channel, and API connections are configured.
+	if readiness.configured() {
+		if _, err := session.ApplicationCommandCreate(
+			session.State.User.ID, guildID, unitReadinessCommand(),
+		); err != nil {
+			log.Printf("Could not register /unit: %v", err)
+		}
 	}
 
 	// Buffer the interrupt signal so Ctrl+C can trigger session cleanup on return.
