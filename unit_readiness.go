@@ -28,7 +28,7 @@ type unitReadinessEntry struct {
 	snapshot *unitReadinessSnapshot
 }
 
-// Share the roster page size with page-specific health lookups.
+// Share the roster page size with page-specific skills lookups.
 const unitReadinessPageSize = 8
 
 // unitReadinessSnapshot keeps the roster and profile results from one fetch cycle.
@@ -36,8 +36,10 @@ type unitReadinessSnapshot struct {
 	observedAt time.Time
 	members    []unitReadinessMember
 
-	healthMu    sync.Mutex           // Protect cached health pages and serialize their lookups.
-	healthPages map[int64][]*float64 // Page-local readings; nil values represent unavailable HP.
+	skillsMu    sync.Mutex                    // Protect cached skills pages and serialize their lookups.
+	skillsPages map[int64][]*warEraUnitSkills // Page-local readings; nil values represent unavailable skill sheets.
+	gearMu      sync.Mutex                    // Protect cached equipment pages and serialize their lookups.
+	gearPages   map[int64][]*warEraUnitGear   // Equipment readings cached with this roster snapshot.
 }
 
 // checked distinguishes a successful profile lookup from an unavailable profile.
@@ -74,6 +76,16 @@ func unitReadinessCommand() *discordgo.ApplicationCommand {
 						Description: "Roster page number",
 						MinValue:    unitPageMinimum(),
 					},
+					{
+						Type:        discordgo.ApplicationCommandOptionBoolean,
+						Name:        "build",
+						Description: "Show combat and economy skill-point allocation",
+					},
+					{
+						Type:        discordgo.ApplicationCommandOptionBoolean,
+						Name:        "gear",
+						Description: "Show equipped weapons and ammunition",
+					},
 				},
 			},
 		},
@@ -109,6 +121,8 @@ func (r *unitReadiness) handle(s *discordgo.Session, event *discordgo.Interactio
 	// Default to page one; autocomplete requests do not need a parsed page value.
 	var unitOption *discordgo.ApplicationCommandInteractionDataOption
 	page := int64(1)
+	showBuild := false // Omitted build keeps HP in the regular roster view.
+	showGear := false  // Omitted gear keeps the regular HP and pill view.
 	for _, option := range data.Options[0].Options {
 		switch option.Name {
 		case "unit":
@@ -116,6 +130,14 @@ func (r *unitReadiness) handle(s *discordgo.Session, event *discordgo.Interactio
 		case "page":
 			if event.Type == discordgo.InteractionApplicationCommand {
 				page = option.IntValue()
+			}
+		case "build":
+			if event.Type == discordgo.InteractionApplicationCommand {
+				showBuild = option.BoolValue()
+			}
+		case "gear":
+			if event.Type == discordgo.InteractionApplicationCommand {
+				showGear = option.BoolValue()
 			}
 		}
 	}
@@ -146,7 +168,7 @@ func (r *unitReadiness) handle(s *discordgo.Session, event *discordgo.Interactio
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
 
-	reply, err := r.report(ctx, unitOption.StringValue(), page)
+	reply, err := r.report(ctx, unitOption.StringValue(), page, showGear, showBuild)
 	if err != nil {
 		log.Printf("Unit readiness failed: %v", err)
 		reply = "Deep State couldn't load that unit's readiness report. Try again shortly."
@@ -208,7 +230,7 @@ func (r *unitReadiness) suggestUnits(
 }
 
 // report rechecks registration because autocomplete does not prevent manually typed values.
-func (r *unitReadiness) report(ctx context.Context, unitID string, page int64) (string, error) {
+func (r *unitReadiness) report(ctx context.Context, unitID string, page int64, showGear bool, showBuild bool) (string, error) {
 	units, err := r.store.loadRegisteredUnits(ctx, r.guildID)
 	if err != nil {
 		return "", err
@@ -225,9 +247,13 @@ func (r *unitReadiness) report(ctx context.Context, unitID string, page int64) (
 	if err != nil {
 		return "", err
 	}
-	// Fetch health for this page, then classify effects using the current rendering time.
-	health := snapshot.readHealthPage(ctx, r.api, page)
-	return formatUnitReadiness(unit.Name, snapshot, page, time.Now(), health), nil
+	// Gear is an alternative page view and reuses the same roster snapshot and equipment cache.
+	if showGear {
+		return snapshot.gearReport(ctx, r.api, unit.Name, page), nil
+	}
+	// Reuse the same skills page for HP or build details, then classify effects at rendering time.
+	skills := snapshot.readSkillsPage(ctx, r.api, page)
+	return formatUnitReadiness(unit.Name, snapshot, page, time.Now(), skills, showBuild), nil
 }
 
 // readSnapshot shares a per-unit fetch and reuses snapshots younger than two minutes.
@@ -298,12 +324,12 @@ func (r *unitReadiness) readSnapshot(ctx context.Context, unitID string) (*unitR
 	return snapshot, nil
 }
 
-// readHealthPage fetches and caches health only for members on the requested roster page.
-func (snapshot *unitReadinessSnapshot) readHealthPage(
+// readSkillsPage fetches and caches skills only for members on the requested roster page.
+func (snapshot *unitReadinessSnapshot) readSkillsPage(
 	ctx context.Context,
 	api *warEraClient,
 	page int64,
-) []*float64 {
+) []*warEraUnitSkills {
 	// Validate the page before calculating slice boundaries.
 	pages := max(1, (len(snapshot.members)+unitReadinessPageSize-1)/unitReadinessPageSize)
 	if page < 1 || page > int64(pages) {
@@ -311,22 +337,22 @@ func (snapshot *unitReadinessSnapshot) readHealthPage(
 	}
 
 	// Hold the lock through fetching so concurrent requests reuse the same cached readings.
-	snapshot.healthMu.Lock()
-	defer snapshot.healthMu.Unlock()
+	snapshot.skillsMu.Lock()
+	defer snapshot.skillsMu.Unlock()
 
-	if readings, exists := snapshot.healthPages[page]; exists {
+	if readings, exists := snapshot.skillsPages[page]; exists {
 		return readings
 	}
 
 	start := (int(page) - 1) * unitReadinessPageSize
 	end := min(start+unitReadinessPageSize, len(snapshot.members))
 	members := snapshot.members[start:end]
-	readings := make([]*float64, len(members))
+	readings := make([]*warEraUnitSkills, len(members))
 	if ctx.Err() != nil {
 		return readings
 	}
 
-	// Give all health requests for this page a shared ten-second deadline.
+	// Give all skills requests for this page a shared ten-second deadline.
 	healthCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
@@ -339,25 +365,25 @@ func (snapshot *unitReadinessSnapshot) readHealthPage(
 			defer workers.Done()
 			// Each worker handles separate page indexes, preserving roster order without overlapping writes.
 			for i := offset; i < len(members) && healthCtx.Err() == nil; i += workerCount {
-				hp, err := api.getUnitPlayerHP(healthCtx, members[i].id)
+				sheet, err := api.getUnitPlayerSkills(healthCtx, members[i].id)
 				if err != nil {
 					// Log only the first lookup error for this page; failed readings remain nil.
 					logFailure.Do(func() {
-						log.Printf("Unit readiness health lookup failed on page %d: %v", page, err)
+						log.Printf("Unit readiness skills lookup failed on page %d: %v", page, err)
 					})
 					continue
 				}
-				readings[i] = hp
+				readings[i] = sheet
 			}
 		}(worker)
 	}
 	workers.Wait()
 
 	// Initialize lazily and cache the completed page, including unavailable readings.
-	if snapshot.healthPages == nil {
-		snapshot.healthPages = make(map[int64][]*float64)
+	if snapshot.skillsPages == nil {
+		snapshot.skillsPages = make(map[int64][]*warEraUnitSkills)
 	}
-	snapshot.healthPages[page] = readings
+	snapshot.skillsPages[page] = readings
 	return readings
 }
 
@@ -367,7 +393,8 @@ func formatUnitReadiness(
 	snapshot *unitReadinessSnapshot,
 	page int64,
 	now time.Time,
-	health []*float64,
+	skills []*warEraUnitSkills,
+	showBuild bool,
 ) string {
 	// Keep one page for an empty roster and reject invalid page numbers before slicing.
 	pages := max(1, (len(snapshot.members)+unitReadinessPageSize-1)/unitReadinessPageSize)
@@ -401,14 +428,17 @@ func formatUnitReadiness(
 			if !expiry.IsZero() {
 				fmt.Fprintf(&rows, " ends <t:%d:R>", expiry.Unix())
 			}
-			// Health readings use page-local indexes; nil means HP was unavailable, not zero.
-			hp := health[i-start]
-			if hp == nil {
-				rows.WriteString(" · HP unknown")
-			} else {
+			// Page-local skill sheets support either a validated build split or current HP.
+			// Both methods safely handle a nil sheet from a failed lookup.
+			sheet := skills[i-start]
+			if showBuild {
+				fmt.Fprintf(&rows, " · %s", sheet.buildSummary())
+			} else if hp := sheet.currentHP(); hp != nil {
 				// Round HP to one decimal place and omit .0 for whole-number displays.
 				displayHP := strings.TrimSuffix(fmt.Sprintf("%.1f", *hp), ".0")
 				fmt.Fprintf(&rows, " · %s HP", displayHP)
+			} else {
+				rows.WriteString(" · HP unknown")
 			}
 		}
 	}
