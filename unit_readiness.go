@@ -28,10 +28,16 @@ type unitReadinessEntry struct {
 	snapshot *unitReadinessSnapshot
 }
 
+// Share the roster page size with page-specific health lookups.
+const unitReadinessPageSize = 8
+
 // unitReadinessSnapshot keeps the roster and profile results from one fetch cycle.
 type unitReadinessSnapshot struct {
 	observedAt time.Time
 	members    []unitReadinessMember
+
+	healthMu    sync.Mutex           // Protect cached health pages and serialize their lookups.
+	healthPages map[int64][]*float64 // Page-local readings; nil values represent unavailable HP.
 }
 
 // checked distinguishes a successful profile lookup from an unavailable profile.
@@ -219,8 +225,9 @@ func (r *unitReadiness) report(ctx context.Context, unitID string, page int64) (
 	if err != nil {
 		return "", err
 	}
-	// Classify effects against the current rendering time even when the snapshot is cached.
-	return formatUnitReadiness(unit.Name, snapshot, page, time.Now()), nil
+	// Fetch health for this page, then classify effects using the current rendering time.
+	health := snapshot.readHealthPage(ctx, r.api, page)
+	return formatUnitReadiness(unit.Name, snapshot, page, time.Now(), health), nil
 }
 
 // readSnapshot shares a per-unit fetch and reuses snapshots younger than two minutes.
@@ -291,22 +298,85 @@ func (r *unitReadiness) readSnapshot(ctx context.Context, unitID string) (*unitR
 	return snapshot, nil
 }
 
+// readHealthPage fetches and caches health only for members on the requested roster page.
+func (snapshot *unitReadinessSnapshot) readHealthPage(
+	ctx context.Context,
+	api *warEraClient,
+	page int64,
+) []*float64 {
+	// Validate the page before calculating slice boundaries.
+	pages := max(1, (len(snapshot.members)+unitReadinessPageSize-1)/unitReadinessPageSize)
+	if page < 1 || page > int64(pages) {
+		return nil
+	}
+
+	// Hold the lock through fetching so concurrent requests reuse the same cached readings.
+	snapshot.healthMu.Lock()
+	defer snapshot.healthMu.Unlock()
+
+	if readings, exists := snapshot.healthPages[page]; exists {
+		return readings
+	}
+
+	start := (int(page) - 1) * unitReadinessPageSize
+	end := min(start+unitReadinessPageSize, len(snapshot.members))
+	members := snapshot.members[start:end]
+	readings := make([]*float64, len(members))
+	if ctx.Err() != nil {
+		return readings
+	}
+
+	// Give all health requests for this page a shared ten-second deadline.
+	healthCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+
+	var workers sync.WaitGroup
+	var logFailure sync.Once
+	workerCount := min(4, len(members))
+	for worker := range workerCount {
+		workers.Add(1)
+		go func(offset int) {
+			defer workers.Done()
+			// Each worker handles separate page indexes, preserving roster order without overlapping writes.
+			for i := offset; i < len(members) && healthCtx.Err() == nil; i += workerCount {
+				hp, err := api.getUnitPlayerHP(healthCtx, members[i].id)
+				if err != nil {
+					// Log only the first lookup error for this page; failed readings remain nil.
+					logFailure.Do(func() {
+						log.Printf("Unit readiness health lookup failed on page %d: %v", page, err)
+					})
+					continue
+				}
+				readings[i] = hp
+			}
+		}(worker)
+	}
+	workers.Wait()
+
+	// Initialize lazily and cache the completed page, including unavailable readings.
+	if snapshot.healthPages == nil {
+		snapshot.healthPages = make(map[int64][]*float64)
+	}
+	snapshot.healthPages[page] = readings
+	return readings
+}
+
 // formatUnitReadiness summarizes the full roster and displays eight members on the requested page.
 func formatUnitReadiness(
 	unitName string,
 	snapshot *unitReadinessSnapshot,
 	page int64,
 	now time.Time,
+	health []*float64,
 ) string {
-	const pageSize = 8
 	// Keep one page for an empty roster and reject invalid page numbers before slicing.
-	pages := max(1, (len(snapshot.members)+pageSize-1)/pageSize)
+	pages := max(1, (len(snapshot.members)+unitReadinessPageSize-1)/unitReadinessPageSize)
 	if page < 1 || page > int64(pages) {
 		return fmt.Sprintf("Choose a page from 1 to %d for this MU.", pages)
 	}
 
-	start := (int(page) - 1) * pageSize
-	end := min(start+pageSize, len(snapshot.members))
+	start := (int(page) - 1) * unitReadinessPageSize
+	end := min(start+unitReadinessPageSize, len(snapshot.members))
 	checked := 0
 	counts := make(map[string]int)
 	var rows strings.Builder
@@ -330,6 +400,15 @@ func formatUnitReadiness(
 			fmt.Fprintf(&rows, "\n• %s · %s", displayRegisteredUnitName(name), status)
 			if !expiry.IsZero() {
 				fmt.Fprintf(&rows, " ends <t:%d:R>", expiry.Unix())
+			}
+			// Health readings use page-local indexes; nil means HP was unavailable, not zero.
+			hp := health[i-start]
+			if hp == nil {
+				rows.WriteString(" · HP unknown")
+			} else {
+				// Round HP to one decimal place and omit .0 for whole-number displays.
+				displayHP := strings.TrimSuffix(fmt.Sprintf("%.1f", *hp), ".0")
+				fmt.Fprintf(&rows, " · %s HP", displayHP)
 			}
 		}
 	}

@@ -90,3 +90,26 @@ func (player warEraUnitPlayer) pillStatus(now time.Time) (string, time.Time) {
 		return "Unknown", time.Time{}
 	}
 }
+
+// getUnitPlayerHP retrieves the player's reported current health using the shared API client.
+func (api *warEraClient) getUnitPlayerHP(ctx context.Context, id string) (*float64, error) {
+	// A pointer distinguishes a missing health value from a reported zero HP.
+	var result struct {
+		Skills struct {
+			Health struct {
+				CurrentBarValue *float64 `json:"currentBarValue"`
+			} `json:"health"`
+		} `json:"skills"`
+	}
+
+	if err := api.get(ctx, "user.getUserSkills", map[string]string{"userId": id}, &result); err != nil {
+		return nil, err
+	}
+
+	// Reject negative health; a missing value remains nil without inventing a replacement.
+	hp := result.Skills.Health.CurrentBarValue
+	if hp != nil && *hp < 0 {
+		return nil, fmt.Errorf("War Era returned negative health")
+	}
+	return hp, nil
+}
