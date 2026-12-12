@@ -36,10 +36,8 @@ type unitReadinessSnapshot struct {
 	observedAt time.Time
 	members    []unitReadinessMember
 
-	skillsMu    sync.Mutex                    // Protect cached skills pages and serialize their lookups.
+	skillsMu    sync.Mutex           // Protect cached skills pages and serialize their lookups.
 	skillsPages map[int64][]*warEraUnitSkills // Page-local readings; nil values represent unavailable skill sheets.
-	gearMu      sync.Mutex                    // Protect cached equipment pages and serialize their lookups.
-	gearPages   map[int64][]*warEraUnitGear   // Equipment readings cached with this roster snapshot.
 }
 
 // checked distinguishes a successful profile lookup from an unavailable profile.
@@ -81,11 +79,6 @@ func unitReadinessCommand() *discordgo.ApplicationCommand {
 						Name:        "build",
 						Description: "Show combat and economy skill-point allocation",
 					},
-					{
-						Type:        discordgo.ApplicationCommandOptionBoolean,
-						Name:        "gear",
-						Description: "Show equipped weapons and ammunition",
-					},
 				},
 			},
 		},
@@ -122,7 +115,6 @@ func (r *unitReadiness) handle(s *discordgo.Session, event *discordgo.Interactio
 	var unitOption *discordgo.ApplicationCommandInteractionDataOption
 	page := int64(1)
 	showBuild := false // Omitted build keeps HP in the regular roster view.
-	showGear := false  // Omitted gear keeps the regular HP and pill view.
 	for _, option := range data.Options[0].Options {
 		switch option.Name {
 		case "unit":
@@ -134,10 +126,6 @@ func (r *unitReadiness) handle(s *discordgo.Session, event *discordgo.Interactio
 		case "build":
 			if event.Type == discordgo.InteractionApplicationCommand {
 				showBuild = option.BoolValue()
-			}
-		case "gear":
-			if event.Type == discordgo.InteractionApplicationCommand {
-				showGear = option.BoolValue()
 			}
 		}
 	}
@@ -168,7 +156,7 @@ func (r *unitReadiness) handle(s *discordgo.Session, event *discordgo.Interactio
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
 
-	reply, err := r.report(ctx, unitOption.StringValue(), page, showGear, showBuild)
+	reply, err := r.report(ctx, unitOption.StringValue(), page, showBuild)
 	if err != nil {
 		log.Printf("Unit readiness failed: %v", err)
 		reply = "Deep State couldn't load that unit's readiness report. Try again shortly."
@@ -230,7 +218,7 @@ func (r *unitReadiness) suggestUnits(
 }
 
 // report rechecks registration because autocomplete does not prevent manually typed values.
-func (r *unitReadiness) report(ctx context.Context, unitID string, page int64, showGear bool, showBuild bool) (string, error) {
+func (r *unitReadiness) report(ctx context.Context, unitID string, page int64, showBuild bool) (string, error) {
 	units, err := r.store.loadRegisteredUnits(ctx, r.guildID)
 	if err != nil {
 		return "", err
@@ -246,10 +234,6 @@ func (r *unitReadiness) report(ctx context.Context, unitID string, page int64, s
 	snapshot, err := r.readSnapshot(ctx, unit.ID)
 	if err != nil {
 		return "", err
-	}
-	// Gear is an alternative page view and reuses the same roster snapshot and equipment cache.
-	if showGear {
-		return snapshot.gearReport(ctx, r.api, unit.Name, page), nil
 	}
 	// Reuse the same skills page for HP or build details, then classify effects at rendering time.
 	skills := snapshot.readSkillsPage(ctx, r.api, page)
