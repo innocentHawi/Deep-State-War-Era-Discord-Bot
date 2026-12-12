@@ -95,6 +95,7 @@ func deepStateHelpPage(
 		"roles":  "Join roles",
 		"battle": "Battle settings",
 		"feed":   "War Era feed",
+		"unit":   "Military units",
 	}
 
 	page := &discordgo.MessageEmbed{
@@ -108,7 +109,7 @@ func deepStateHelpPage(
 		if group.Type != discordgo.ApplicationCommandOptionSubCommandGroup {
 			continue
 		}
-		// Show categories according to management permissions; battle and feed settings require Administrator.
+		// Show categories according to management permissions; battle, feed, and unit settings require Administrator.
 		switch group.Name {
 		case "text":
 			if !canManage {
@@ -118,7 +119,7 @@ func deepStateHelpPage(
 			if !admin {
 				continue
 			}
-		case "battle", "feed":
+		case "battle", "feed", "unit":
 			if !admin {
 				continue
 			}

@@ -1,15 +1,17 @@
 # Deep State
 
-Deep State is a Go Discord bot for the Kenyan War Era community. It welcomes members with artwork, posts departure notices, assigns starter roles, provides battle reports, and publishes an automatic country-event feed.
+Deep State is a Go Discord bot for the Kenyan War Era community. It welcomes members with artwork, posts departure notices, assigns starter roles, provides battle reports, publishes an automatic country-event feed, and provides private military-unit readiness reports.
 
-**Version 1.5.1 documentation · 5 December 2026.** Covers [`dev/v1.5.1` at `5856f66`](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/commit/5856f66372ded495ad9263c913ff6e7bb0cdb0d1). This update expands readable feed messages and adds seven-day delivery-record expiry with bounded cleanup. Existing feed commands, 20-minute polling, and saved country checkpoints continue to apply.
+**Version 1.6 documentation · 12 December 2026.** Covers [`dev/v1.6` at `a9cd375`](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/commit/a9cd375ebcb5a11f12bdc598021d8e330fe44af3). This update adds a per-server military-unit registry, private officer readiness reports, current HP, and an optional validated skill-point split.
 
-## What changed in v1.5.1
+## What changed in v1.6
 
-- Readable messages now cover alliance departures, defensive pacts formed or ended, peace agreements, and region liberation.
-- Treasury transfers retain known direction when the amount is missing, or name the two countries without guessing direction or amount.
-- New delivery rows expire after seven days and become eligible for cleanup in batches of up to 100. Settings and country checkpoints have no expiry.
-- No new slash commands or environment variables are introduced. Existing installations need the optional `expires_at` column in `feed-state`.
+- Administrators register, list, and remove MUs with `/deepstate unit` commands; the staff help menu adds **Military units**.
+- Officers use `/unit readiness` in one configured channel, with MU autocomplete and eight-member roster pages.
+- The default view shows pill status, active-phase expiry, and current HP. `build:True` shows Combat, Economy, and Other skill-point totals instead of HP.
+- Readiness uses a shared two-minute cache per MU and page-local skills readings. Reports stay private.
+- Add `DISCORD_UNIT_OFFICER_ROLE_ID` and `DISCORD_UNIT_CHANNEL_ID`; the registry uses the existing Appwrite `feed-state` table without a new schema change.
+- The equipment/gear view has been removed. Existing country-feed and battle-report features remain available.
 
 ## Features
 
@@ -25,6 +27,7 @@ Deep State is a Go Discord bot for the Kenyan War Era community. It welcomes mem
 | Join roles | Assigns configured starter roles to new human members. |
 | Command help | Opens a private staff menu with clickable commands. Citizens use `/battle report` directly. |
 | Battle reports | Publishes battle and active-round snapshots, with optional trends and finish scenarios, for requests from administrators or the selected battle role. |
+| Military units | Administrators save an MU registry; configured officers request private pill-status, HP, or skill-point snapshots. |
 | War Era feed | Checks tracked countries every 20 minutes and posts new events with readable titles. Administrators manage the country list in Discord; expired delivery records are cleaned up in bounded batches. |
 
 ## Run locally
@@ -47,8 +50,10 @@ Enable **Server Members Intent** in the Discord Developer Portal and install the
 | `DISCORD_DEPARTURE_GIF_PATH` | No | Overrides the departure artwork path. The default is `departure.gif` relative to the working directory. |
 | `DISCORD_VERIFICATION_PANEL_URL` | No | Full link to the Ticket Tool panel message. A blank value hides the verification prompt and button. |
 | `DISCORD_VERIFICATION_PROMPT` | No | Text above the verification button. A blank value uses the built-in Reception prompt. |
-| `WARERA_API_KEY` | For reports and feed | War Era API key. Read at startup. Required for battle lookups and automatic feed polling. |
+| `WARERA_API_KEY` | For War Era features | War Era API key. Read at startup; used by battle reports, unit registration/readiness, and the country feed. |
 | `DISCORD_FEED_CHANNEL_ID` | For the feed | Channel for automatic country-event posts. Unset or empty disables the feed. War Era and Appwrite must also be configured. Read at startup. |
+| `DISCORD_UNIT_OFFICER_ROLE_ID` | For readiness | Exact officer role ID required by `/unit readiness`, including administrator requests. Read at startup. |
+| `DISCORD_UNIT_CHANNEL_ID` | For readiness | Exact channel ID allowed for `/unit readiness`. Read at startup. |
 
 Set the Appwrite and War Era variables from the sections below before launching to use their features. Enter the optional feed channel ID to enable feed polling. The examples below send departures to the test lobby. Use a different channel ID in the departure assignment to test a separate destination. Paste the test Ticket Tool panel message link at the optional prompt to enable Get Verified.
 
@@ -182,7 +187,7 @@ Successful uploads and removals trigger an immediate rotation refresh. Edits in 
 
 ## Command navigation
 
-Staff start with `/deepstate help`. Its private menu shows Message text to members with Manage Server or Administrator. Administrators also see Welcome artwork, Join roles, Battle settings, and War Era feed. Citizens use `/battle report` directly. The help menu has no Citizen report category or `/battle help` command.
+Staff start with `/deepstate help`. Its private menu shows Message text to members with Manage Server or Administrator. Administrators also see Welcome artwork, Join roles, Battle settings, War Era feed, and Military units. Citizens use `/battle report` directly. Officers use `/unit readiness` directly; the Military units help category contains administrator registry commands. The help menu has no Citizen report category or `/battle help` command.
 
 ## Automatic join roles
 
@@ -219,8 +224,9 @@ Citizen reports use `/battle report`. Staff configuration uses `/deepstate`, wit
 
 | Command | Discord default | Bot check |
 | --- | --- | --- |
-| `/deepstate` | Manage Server or Administrator | Text requires Manage Server or Administrator. Artwork, join roles, battle settings, and feed administration require Administrator. |
+| `/deepstate` | Manage Server or Administrator | Text requires Manage Server or Administrator. Artwork, join roles, battle settings, feed administration, and unit registration require Administrator. |
 | `/battle` | Administrator unless a command override allows a role (`default_member_permissions = "0"`) | Reports require the saved battle-access role or Administrator. |
+| `/unit` | Administrator unless a command override allows a role (`default_member_permissions = "0"`) | Requires the configured officer role and exact officer channel. Administrator does not bypass these checks. |
 
 Discord Integrations controls command availability. The saved battle-access role is a separate runtime check. Saving that role does not create an override, and an override does not update the saved role. Allow Citizen only on `/battle`, use the same role in `/deepstate battle access`, and keep `/deepstate` restricted to staff. Members also need channel access and Use Application Commands.
 
@@ -282,7 +288,123 @@ Each report has a shared 25-second deadline. HTTP requests have a 15-second time
 
 Known wording issue. The successful battle access save reply still says reports remain private. That sentence is stale. Authorized reports are public in the request channel. The settings reply itself is private. Correcting the confirmation text remains a code follow-up.
 
-Fix implementation is in [registration](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/5856f66372ded495ad9263c913ff6e7bb0cdb0d1/main.go), [help](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/5856f66372ded495ad9263c913ff6e7bb0cdb0d1/command_help.go), and [commands](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/5856f66372ded495ad9263c913ff6e7bb0cdb0d1/battle_commands.go), [access settings](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/5856f66372ded495ad9263c913ff6e7bb0cdb0d1/battle_access.go), [trend history](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/5856f66372ded495ad9263c913ff6e7bb0cdb0d1/battle_history.go), [round statistics](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/5856f66372ded495ad9263c913ff6e7bb0cdb0d1/battle_round_report.go), [finish scenarios](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/5856f66372ded495ad9263c913ff6e7bb0cdb0d1/battle_round_projection.go), and the [API client](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/5856f66372ded495ad9263c913ff6e7bb0cdb0d1/warera_api.go).
+Fix implementation is in [registration](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/a9cd375ebcb5a11f12bdc598021d8e330fe44af3/main.go), [help](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/a9cd375ebcb5a11f12bdc598021d8e330fe44af3/command_help.go), and [commands](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/a9cd375ebcb5a11f12bdc598021d8e330fe44af3/battle_commands.go), [access settings](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/a9cd375ebcb5a11f12bdc598021d8e330fe44af3/battle_access.go), [trend history](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/a9cd375ebcb5a11f12bdc598021d8e330fe44af3/battle_history.go), [round statistics](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/a9cd375ebcb5a11f12bdc598021d8e330fe44af3/battle_round_report.go), [finish scenarios](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/a9cd375ebcb5a11f12bdc598021d8e330fe44af3/battle_round_projection.go), and the [API client](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/a9cd375ebcb5a11f12bdc598021d8e330fe44af3/warera_api.go).
+
+## Military units and officer readiness
+
+### Configure readiness access
+
+Readiness uses WARERA_API_KEY and the shared Appwrite client. Set all four APPWRITE_* variables, including APPWRITE_BUCKET_ID. Keep the existing deep-state/feed-state table and required value column (Varchar 4096, Array off, no default), with the server key’s rows.read and rows.write scopes. An existing v1.5.1 setup needs no new table or column for unit registration. Automatic country-feed polling does not need to be enabled for readiness.
+
+| New variable | Value |
+| --- | --- |
+| `DISCORD_UNIT_OFFICER_ROLE_ID` | The exact Discord officer role ID; required for readiness, including administrator requests. |
+| `DISCORD_UNIT_CHANNEL_ID` | The exact channel ID where readiness requests are permitted. |
+
+At startup, /unit is registered only when both new variables are non-empty and War Era and Appwrite clients are configured. Restart after changing these variables. The startup check does not validate that the supplied role/channel IDs exist, so verify them in the configured server. /deepstate unit settings commands are part of the staff command regardless of readiness configuration.
+
+1. Give intended officers the role whose ID is in DISCORD_UNIT_OFFICER_ROLE_ID, and give them access to the configured channel and Use Application Commands.
+2. In Server Settings > Integrations > Deep State, allow that role on /unit in the officer channel. Its default command permissions are zero, so officers need an override.
+3. Keep /deepstate restricted to staff. Unit add/list/remove require Administrator; the officer role alone does not grant these commands or the staff help menu.
+4. Check with an officer and an administrator. The bot requires the exact officer role and channel for both; Administrator does not bypass either check. The role grants access to every MU registered on this server.
+
+Set the two IDs in the same terminal as the existing Discord, Appwrite, and War Era variables before starting the bot. In Northflank, use the same names as runtime variables.
+
+**Ubuntu Bash**
+
+```bash
+read -rp 'Officer role ID: ' DISCORD_UNIT_OFFICER_ROLE_ID
+read -rp 'Officer channel ID: ' DISCORD_UNIT_CHANNEL_ID
+export DISCORD_UNIT_OFFICER_ROLE_ID DISCORD_UNIT_CHANNEL_ID
+```
+
+**Windows PowerShell**
+
+```powershell
+$env:DISCORD_UNIT_OFFICER_ROLE_ID = Read-Host 'Officer role ID'
+$env:DISCORD_UNIT_CHANNEL_ID = Read-Host 'Officer channel ID'
+```
+
+Then use the normal local launch instructions above. These settings are separate from the saved battle-access role and automatic starter roles.
+
+### Manage the MU registry
+
+All three commands require **Administrator** and reply privately. Open `/deepstate help` and choose **Military units** to browse them. Square brackets below mark optional inputs; do not type the brackets.
+
+| Command | Result |
+| --- | --- |
+| `/deepstate unit add mu_id:<24-character-mu-id>` | Verify a War Era MU and save its ID and current name. |
+| `/deepstate unit list [page:<number>]` | Show ten saved units per page; page defaults to 1. |
+| `/deepstate unit remove unit:<saved-name-or-id>` | Remove the saved registration by ID or unique full name. |
+
+Add takes a raw 24-character hexadecimal MU ID, not a profile URL. The bot trims and lowercases the ID, calls mu.getById, and verifies the returned ID, name, and roster before saving. Duplicate IDs remain unchanged; different MUs can share a name. Remove matches an ID first, then a case-insensitive full saved name. If that name is ambiguous, use the ID from the list. List and remove use Appwrite only; add also requires War Era.
+
+Each server stores its MU list as JSON objects with id and name in value, in the row calculated by feedRowID("settings", guildID, "units"). The row ID is a stable 32-character hash; it is not the plain server ID. A missing row means an empty registry, and the first successful add creates it. The serialized list must fit within 4096 bytes, so capacity depends on names and IDs. Keep expires_at empty on this settings row so delivery cleanup leaves it in place.
+
+Changes affect the bot’s registry only; they do not change War Era membership or delete an MU in the game. Saved names are captured at registration and are not refreshed by readiness reports. To update a renamed MU, remove and re-add its ID. Reports recheck registration even when a cached snapshot exists, so removing an MU prevents new reports for it; an already-running request can finish. Registry edits have a 30-second deadline and no artwork cooldown or six-change daily limit. The edit lock protects one bot process, not competing replicas.
+
+### Request and read a report
+
+```text
+/unit readiness unit:<registered-MU>
+/unit readiness unit:<registered-MU> page:2
+/unit readiness unit:<registered-MU> page:1 build:True
+```
+
+Run /unit readiness in the configured officer channel. Choose a registered MU from the unit suggestions; page defaults to 1 and shows eight members. Autocomplete matches a name or ID substring without case sensitivity and returns up to 25 choices. Its lookup deadline is 1.2 seconds. Empty suggestions can mean no access, no matches, an empty registry, or a storage failure. A manually supplied value must still match a registered MU ID.
+
+Reports and access errors are private to the requester. The header shows checked profiles over the full roster, when that roster was fetched, full-roster pill-status counts, and the selected page. The bot preserves the roster’s API order. A failed profile lookup leaves the member in the roster as Unknown, using their ID if no name was obtained. Names are escaped and replies suppress mentions.
+
+| Pill status | Meaning |
+| --- | --- |
+| **Pill buff** | API reports the cocain buff with a future end time and no conflicting or incomplete opposite phase. |
+| **Pill debuff** | API reports the cocain debuff with a future end time and no conflicting or incomplete opposite phase. |
+| **No effect reported** | The profile omits buffs or returns null. This does not confirm that the player is pill-free. |
+| **Unknown** | Profile unavailable, malformed or expired effect data, both phases active, or insufficient phase timestamps. An empty buffs object also stays Unknown. |
+
+Active pill phases include a relative expiry time in Discord. Classification uses the rendering time even for cached profiles, so an effect that has expired is no longer labeled active. It can become Unknown until the next fresh lookup; the bot does not predict the next phase. Pill counts and HP are observations, not an online-player count or a guarantee of combat readiness.
+
+The regular view, with build omitted or false, shows pill status and current HP from skills.health.currentBarValue. Valid zero is displayed as 0 HP. Values are rounded to one decimal, with .0 omitted; missing, malformed, or negative health appears as HP unknown. HP is a fetched reading; the bot does not estimate regeneration or a maximum.
+
+### Interpret the build view
+
+Set build:True to replace the HP column with Combat, Economy, and Other skill-point totals while keeping pill status and expiry. This is a point-allocation summary, not a weapon, equipment, damage, or recommended-build report. The gear option and equipment view are absent in v1.6.
+
+| Group | Skill names |
+| --- | --- |
+| Combat | health, hunger, attack, precision, criticalChance, criticalDamages, armor, dodge |
+| Economy | energy, companies, production, management, leadership, entrepreneurship |
+| Other | All remaining skills with a decodable level. |
+
+For each decodable skill level L, points are reconstructed as L × (L + 1) / 2. The bot displays the split only when at least one level was reported, all decoded levels are non-negative, and the combined total exactly matches leveling.spentSkillPoints. Missing totals, inconsistent data, or an unavailable skills sheet show Skill split unavailable. Unrecognized skills with levels contribute to Other.
+
+### Caching and API use
+
+Roster and lightweight profile snapshots are cached in memory per MU for two minutes, shared by officers and pages in that process. Same-MU requests share one fetch; other MUs have separate entries. HP/build skill sheets are fetched only for the selected page, then shared by HP and build views until the parent snapshot is refreshed. Pages fetched at different times can contain different observation times; the header timestamp identifies the roster fetch, not each HP reading.
+
+A fresh snapshot attempts one mu.getById request and one user.getUserLite request per roster member. A first skills lookup for a page attempts user.getUserSkills for up to eight members. Each stage uses at most four workers. Cached partial profile results and unavailable skill readings can remain until snapshot refresh; re-running immediately does not force a refresh. A restart clears readiness caches but preserves the Appwrite registry. Cache entries have no explicit eviction on MU removal.
+
+The complete readiness operation has a 45-second context deadline. Skills requests for one page share up to ten seconds within that deadline; shared War Era HTTP requests have a 15-second timeout. Lookups run on demand, with no dedicated readiness cooldown, daily quota, or background readiness polling. Large rosters, partial API failures, and concurrent requests for different MUs still consume API capacity. A failed MU-roster lookup fails the report; individual profile/skills failures retain unavailable entries.
+
+### Unit troubleshooting
+
+| Symptom | Check |
+| --- | --- |
+| /unit is missing | Confirm both unit variables, WARERA_API_KEY, and all APPWRITE_* values at startup. Check the guild ID and Could not register /unit in logs; registration errors do not stop the bot. Restart after correcting runtime configuration. Removing configuration does not delete an older Discord command; a stale visible command can still fail access checks. |
+| No access or empty suggestions | Confirm the requester actually holds the configured role, uses the exact configured channel, and has Discord permission to use /unit. Administrator alone is insufficient. Check /deepstate unit list as an administrator and look for Could not load unit suggestions in logs. |
+| Registration or report fails | For Unit settings command failed, check feed-state/value, JSON content, row scopes, and the 4096-byte list limit. Add also needs a valid MU ID and War Era access. For Unit readiness failed, check the MU roster and API response. Invalid roster pages return the valid page range. |
+| HP or skill split is unavailable | Look for Unit readiness skills lookup failed on page N. Confirm user.getUserSkills access, response fields, and deadlines. Profile success does not guarantee a skills reading. Unknown pill effects can be valid incomplete/expired snapshots; they do not prove that a player is inactive. |
+
+### Verify v1.6 behavior
+
+1. As an administrator, add a known MU, list it, try its duplicate ID, and check that registration persists after restarting. Use a second test MU to check remove-by-ID and name ambiguity where applicable.
+2. As an officer, select that MU and request page 1, another valid page, an invalid page, and build:True. Compare pill expiry, HP, and the skill split with API data; accept Unknown or unavailable values when source data cannot support a result.
+3. Check denial in another channel, for a member without the officer role, and for an administrator lacking that role. Confirm reports remain private and ordinary officers cannot manage the registry.
+4. Repeat within two minutes to check snapshot reuse, then after refresh or restart. Confirm the unit settings row has no expires_at. Verify welcomes, departures, artwork, starter roles, battle reports, and the country feed still work.
+
+Run `go test ./...` with `WARERA_API_KEY` unset for the repository checks that skip the optional live event test. The manual checks above cover unit permissions, roster data, and cache behavior; the existing `TestKenyaEventsLive` does not test MU readiness.
+
+Source: [MU registry](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/a9cd375ebcb5a11f12bdc598021d8e330fe44af3/unit_registry.go), [readiness and cache](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/a9cd375ebcb5a11f12bdc598021d8e330fe44af3/unit_readiness.go), [War Era MU/profile/skills decoding](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/a9cd375ebcb5a11f12bdc598021d8e330fe44af3/warera_unit.go), and [startup registration](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/a9cd375ebcb5a11f12bdc598021d8e330fe44af3/main.go).
 
 ## War Era country-event feed
 
@@ -292,7 +414,7 @@ Set DISCORD_FEED_CHANNEL_ID to a text channel in the configured server. The feed
 
 In Appwrite TablesDB database `deep-state`, create a private table with ID `feed-state`. Keep the required string column `value` (Varchar, size 4096), with Array disabled and no default. Add `expires_at` as an **optional Datetime** column, with Array disabled and no default. It must be optional so settings, checkpoints, and legacy deliveries can omit it. A key index on `expires_at` is recommended for the cleanup filter. Keep public table permissions empty. The server key needs rows.read and rows.write in addition to the existing artwork scopes. The bot creates its rows automatically.
 
-One settings row stores the tracked-country ID list as JSON text. Country checkpoint rows store the last handled event ID. Delivery rows store Discord message IDs for recorded posts. Row IDs are stable 32-character hashes derived from the record kind, Discord server ID, and country or event ID. Keep this table when restarting or replacing a container. See the retention section before migrating or deleting old rows.
+One settings row stores the tracked-country ID list as JSON text. A separate permanent settings row stores registered MU objects with id and name. Country checkpoint rows store the last handled event ID. Delivery rows store Discord message IDs for recorded posts. Row IDs are stable 32-character hashes derived from the record kind, Discord server ID, and country or event ID. Keep this table when restarting or replacing a container. See the retention section before migrating or deleting old rows.
 
 Give the bot **View Channel** and **Send Messages** in the feed channel. Feed posts are text messages. PNG/GIF welcome permissions continue to apply to the welcome channel. Members can read the feed without permission to run staff commands.
 
@@ -350,7 +472,7 @@ Country names are fetched when the first event needs them and cached for the lif
 
 ### Seven-day delivery retention
 
-New delivery records receive expires_at seven days after the bot records the Discord post, using a UTC RFC3339 timestamp. The expiry is based on delivery time, not the event’s creation time. Country settings and checkpoints are saved without an expiry. Cleanup deletes Appwrite delivery rows only; messages already sent to Discord stay in their channels.
+New delivery records receive expires_at seven days after the bot records the Discord post, using a UTC RFC3339 timestamp. The expiry is based on delivery time, not the event’s creation time. Country settings, the MU registry, and checkpoints are saved without an expiry. Cleanup deletes Appwrite delivery rows only; messages already sent to Discord stay in their channels.
 
 Cleanup becomes eligible after the first startup polling cycle. After a successful cleanup, the same process waits at least 24 hours before trying again. Each run has a one-minute deadline and requests at most 100 expired rows, then deletes them sequentially. A successful run stops after that one batch, even when more expired rows remain. A restart makes cleanup eligible again. This is a bot task, not an Appwrite automatic TTL policy or a midnight schedule.
 
@@ -367,7 +489,7 @@ Keeping checkpoints prevents ordinary restart replay of older events after their
 3. Confirm new delivery rows contain a UTC `expires_at` about seven days after recording, while country settings and checkpoints leave it empty.
 4. Check cleanup logs and verify that Discord messages and current settings/checkpoints remain. No slash command, extra environment variable, or external scheduler is needed.
 
-Existing delivery rows without expires_at are not backfilled by this update and are not selected for automatic cleanup. Do not clear feed-state or delete rows just because their IDs are hashes. Identify record types using the source’s feedRowID(kind, guildID, id) calculation and cross-check value: settings hold a JSON country-ID list, checkpoints hold War Era event IDs, and deliveries hold Discord message IDs. Before any manual migration, back up the table. For confirmed legacy deliveries, assigning expires_at as the row’s original delivery time plus seven days lets normal cleanup handle them. Leave expires_at empty on settings and checkpoints; do not remove unclassified rows.
+Existing delivery rows without expires_at are not backfilled by this update and are not selected for automatic cleanup. Do not clear feed-state or delete rows just because their IDs are hashes. Identify record types using the source’s feedRowID(kind, guildID, id) calculation and cross-check value: settings hold a JSON country-ID list or registered MU objects, checkpoints hold War Era event IDs, and deliveries hold Discord message IDs. Before any manual migration, back up the table. For confirmed legacy deliveries, assigning expires_at as the row’s original delivery time plus seven days lets normal cleanup handle them. Leave expires_at empty on settings and checkpoints; do not remove unclassified rows.
 
 For schema and indexing guidance, see [Appwrite TablesDB columns and indexes](https://appwrite.io/docs/products/databases/tablesdb/tables).
 
@@ -381,19 +503,21 @@ If sending a post or recording its delivery fails, the country checkpoint does n
 
 If a checkpoint is no longer reachable within 10 pages, resolve the backlog or deliberately re-baseline that country with an understood loss of historical replay. The bot has no reset or backfill slash command. Long downtime can therefore require operator intervention. Delivery records are shared by server, not channel. Changing the destination does not by itself replay events already behind the saved checkpoints. Delivery records apply across channels while retained.
 
-Source files include [feed commands](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/5856f66372ded495ad9263c913ff6e7bb0cdb0d1/feed_commands.go), [polling and saved state](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/5856f66372ded495ad9263c913ff6e7bb0cdb0d1/warera_feed.go), [event retrieval and formatting](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/5856f66372ded495ad9263c913ff6e7bb0cdb0d1/warera_events.go), and [startup wiring](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/5856f66372ded495ad9263c913ff6e7bb0cdb0d1/main.go).
+Source files include [feed commands](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/a9cd375ebcb5a11f12bdc598021d8e330fe44af3/feed_commands.go), [polling and saved state](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/a9cd375ebcb5a11f12bdc598021d8e330fe44af3/warera_feed.go), [event retrieval and formatting](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/a9cd375ebcb5a11f12bdc598021d8e330fe44af3/warera_events.go), and [startup wiring](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/a9cd375ebcb5a11f12bdc598021d8e330fe44af3/main.go).
 
 ## Container configuration and checks
 
 The [Dockerfile](Dockerfile) builds with Go 1.27.3 and runs as `65532:65532` in `/app` on Debian Bookworm slim. The image bundles `welcome.png` and `departure.gif`. `/app` is writable for local template saves. Appwrite holds the saved role settings and feed state. Use runtime secrets for both API keys and the bot token.
 
+For readiness, also set both DISCORD_UNIT_* IDs, configure the officer override on /unit, and register the intended MUs.
+
 Run the image checks from the repository root in Ubuntu Bash or Windows PowerShell with Linux containers.
 
 ```sh
-docker build -t deep-state:v1.5.1 .
-docker run --rm --entrypoint test deep-state:v1.5.1 -r /app/welcome.png
-docker run --rm --entrypoint test deep-state:v1.5.1 -r /app/departure.gif
-docker run --rm --entrypoint test deep-state:v1.5.1 -w /app
+docker build -t deep-state:v1.6 .
+docker run --rm --entrypoint test deep-state:v1.6 -r /app/welcome.png
+docker run --rm --entrypoint test deep-state:v1.6 -r /app/departure.gif
+docker run --rm --entrypoint test deep-state:v1.6 -w /app
 ```
 
 1. Keep the existing Discord, War Era, and Appwrite variables. Keep DISCORD_FEED_CHANNEL_ID and deep-state/feed-state. Confirm the required value column and add optional Datetime expires_at with no default; preserve existing settings and checkpoints. Confirm rows.read and rows.write, along with the existing artwork scopes. Back up custom message templates.
@@ -405,7 +529,7 @@ Run `go test ./...` with `WARERA_API_KEY` unset for checks that skip the live ev
 
 For a quick local feed test, `warEraFeedInterval` can temporarily use 30 seconds. Restore `20 * time.Minute` before building the normal image. Changing the interval requires a rebuild or a new `go run .`. It cannot be changed through environment variables or a slash command.
 
-If `/battle` or the feed commands are missing, inspect `Could not register /battle` and `Could not register /deepstate` logs and the configured server ID. The process continues after registration errors. If the feed is silent, check `DISCORD_FEED_CHANNEL_ID`, both API configurations, `feed-state`, tracked countries, channel permissions, and baseline logs. A first baseline produces no historical posts. For errors, inspect `Could not load tracked countries` or `War Era feed poll failed`.
+If `/battle` or the feed commands are missing, inspect `Could not register /battle`, `Could not register /deepstate`, and (when readiness is configured) `Could not register /unit` logs and the configured server ID. The process continues after registration errors. If the feed is silent, check `DISCORD_FEED_CHANNEL_ID`, both API configurations, `feed-state`, tracked countries, channel permissions, and baseline logs. A first baseline produces no historical posts. For errors, inspect `Could not load tracked countries` or `War Era feed poll failed`.
 
 For cleanup failures, inspect `War Era feed cleanup failed after deleting N rows`. Confirm `expires_at` exists, is optional Datetime with no default, and the API key can list and delete rows. Successful non-empty cleanup logs `War Era feed cleanup deleted N expired delivery rows`. A silent success can mean no expired rows. A large table can include permanent settings/checkpoints, legacy rows without expiry, and expired rows awaiting later batches; do not bulk-delete it.
 
