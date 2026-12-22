@@ -20,6 +20,8 @@ type receptionTicket struct {
 	// Optional IDs are stored in the ticket JSON inside value, requiring no new Appwrite columns.
 	ControlMessageID string `json:"control_message_id,omitempty"` // Discord message containing ticket controls.
 	LastActorID      string `json:"last_actor_id,omitempty"`      // User responsible for the last recorded ticket action.
+	// Store optional verification details inside the existing ticket JSON value.
+	Verification *receptionVerification `json:"verification,omitempty"`
 }
 
 // receptionRequest shares JSON encoding, authentication, and context handling for ticket requests.

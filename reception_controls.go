@@ -91,36 +91,107 @@ func (r *receptionService) ensureTicketControls(
 	rowID string,
 	ticket *receptionTicket,
 ) error {
-	content := fmt.Sprintf(
-		"**Ticket #%04d · %s**\nTicket controls are available to reception staff.",
-		ticket.Number, ticket.Status,
-	)
-	// Match the visible controls to the saved ticket status.
-	components := receptionTicketControls(ticket.OwnerID, ticket.Status)
+	// Choose readable status text, guidance, and an embed color for the saved ticket state.
+	status := ticket.Status
+	description := "Welcome. Your reception team will assist you in this private channel."
+	color := 0xB33A3A
 
-	// Prefer updating the saved controls message instead of posting another one.
+	switch ticket.Status {
+	case "open":
+		status = "Open"
+	case "closed":
+		status = "Closed"
+		description = "This ticket is closed. Reception staff can reopen it or delete it."
+		color = 0x747F8D
+	case "closing":
+		status = "Closing"
+		description = "Closure is in progress. Staff can retry Close if the operation was interrupted."
+		color = 0xE0A526
+	case "reopening":
+		status = "Reopening"
+		description = "Reopening is in progress. Staff can retry if the operation was interrupted."
+		color = 0xE0A526
+	case "deleting":
+		status = "Deletion pending"
+		description = "Staff can retry deletion and confirm it to finish removing this ticket."
+		color = 0xE0A526
+	}
+
+	// Combine the welcome, applicant, status, and staff-control guidance into one message.
+	embeds := []*discordgo.MessageEmbed{
+		{
+			Title:       fmt.Sprintf("Reception · Ticket #%04d", ticket.Number),
+			Description: description,
+			Color:       color,
+			Fields: []*discordgo.MessageEmbedField{
+				{
+					Name:   "Applicant",
+					Value:  "<@" + ticket.OwnerID + ">",
+					Inline: true,
+				},
+				{
+					Name:   "Status",
+					Value:  status,
+					Inline: true,
+				},
+			},
+			Footer: &discordgo.MessageEmbedFooter{
+				Text: "Ticket controls require reception staff.",
+			},
+		},
+	}
+	// Show the saved account-verification progress alongside the applicant and ticket status.
+	embeds[0].Fields = append(
+		embeds[0].Fields,
+		receptionVerificationField(ticket),
+	)
+	// Show Admission only when the ticket has verified account ownership.
+	if field := receptionEligibilityField(ticket); field != nil {
+		embeds[0].Fields = append(embeds[0].Fields, field)
+	}
+	components := receptionTicketControls(ticket.OwnerID, ticket.Status)
+	// Open tickets put the applicant's account-link button before the staff controls.
+	if ticket.Status == "open" {
+		components = append([]discordgo.MessageComponent{
+			discordgo.ActionsRow{
+				Components: []discordgo.MessageComponent{
+					discordgo.Button{
+						Label: "Link War Era account",
+						Style: discordgo.PrimaryButton,
+						CustomID: receptionVerificationPrefix + "start:" +
+							ticket.OwnerID,
+					},
+				},
+			},
+		}, components...)
+	}
+	// Clear any previous plain-text content when converting an existing message to an embed.
+	content := ""
+
+	// Update the saved controls message first, preserving its ID across state changes and restarts.
 	if ticket.ControlMessageID != "" {
 		_, err := s.ChannelMessageEditComplex(&discordgo.MessageEdit{
 			ID:              ticket.ControlMessageID,
 			Channel:         ticket.ChannelID,
 			Content:         &content,
+			Embeds:          &embeds,
 			Components:      &components,
 			AllowedMentions: &discordgo.MessageAllowedMentions{},
 		}, discordgo.WithContext(ctx))
 		if err == nil {
 			return nil
 		}
-		// Only Unknown Message permits replacement; other failures are returned for review.
+		// Only Unknown Message permits replacement; other failures remain errors.
 		if !receptionDiscordError(err, 10008) {
 			return err
 		}
 	}
 
-	// Create controls when no saved message exists or Discord confirmed it was removed.
+	// Send the combined embed and controls if no existing message can be updated.
 	message, err := s.ChannelMessageSendComplex(
 		ticket.ChannelID,
 		&discordgo.MessageSend{
-			Content:         content,
+			Embeds:          embeds,
 			Components:      components,
 			AllowedMentions: &discordgo.MessageAllowedMentions{},
 		},
@@ -130,7 +201,7 @@ func (r *receptionService) ensureTicketControls(
 		return err
 	}
 
-	// Persist the message ID so future actions and restarts can update the same controls.
+	// Save the new message ID for future updates.
 	ticket.ControlMessageID = message.ID
 	return r.store.saveReceptionTicket(ctx, rowID, *ticket)
 }

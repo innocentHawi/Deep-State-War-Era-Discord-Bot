@@ -15,10 +15,11 @@ import (
 // Shared custom ID identifies clicks on the reception panel button.
 const receptionOpenButton = "deepstate:reception:open"
 
-// receptionService holds this server's storage connection and per-owner request locks.
+// receptionService holds this server's storage and API connections and per-owner request locks.
 type receptionService struct {
 	guildID string
 	store   *appwriteArtwork
+	api     *warEraClient // Reuse the War Era client for reception verification lookups.
 	locks   sync.Map
 }
 
@@ -46,6 +47,11 @@ func (r *receptionService) handle(
 	// Ignore other servers and interactions without an identifiable member.
 	if event.GuildID != r.guildID || event.Member == nil ||
 		event.Member.User == nil {
+		return
+	}
+
+	// Route verification buttons and modal submissions before ticket controls or panel handling.
+	if r.handleVerification(s, event) {
 		return
 	}
 
@@ -439,16 +445,6 @@ func (r *receptionService) openTicket(
 	// Persist the controls message for the newly saved channel before sending its welcome.
 	if err := r.ensureTicketControls(ctx, s, rowID, &ticket); err != nil {
 		return "", fmt.Errorf("ticket opened but controls could not be saved: %w", err)
-	}
-
-	// Welcome the applicant, allowing only their user mention to ping.
-	if _, err := s.ChannelMessageSendComplex(channel.ID, &discordgo.MessageSend{
-		Content: "Welcome <@" + ownerID + ">.\nThis is your private reception ticket. Our staff will help you here.",
-		AllowedMentions: &discordgo.MessageAllowedMentions{
-			Users: []string{ownerID},
-		},
-	}, discordgo.WithContext(ctx)); err != nil {
-		log.Printf("Reception channel %s opened but welcome failed: %v", channel.ID, err)
 	}
 
 	// Record the opening for staff without pinging the applicant again.

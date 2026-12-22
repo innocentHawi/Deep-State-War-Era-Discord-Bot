@@ -206,6 +206,7 @@ func main() {
 	reception := &receptionService{
 		guildID: guildID,
 		store:   remoteArtwork,
+		api:     warEra, // Share the configured War Era client with reception.
 	}
 
 	// Register command handlers, including the interactive help browser.
