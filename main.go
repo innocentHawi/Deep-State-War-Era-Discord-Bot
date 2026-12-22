@@ -68,6 +68,22 @@ func main() {
 		go remoteArtwork.watchRotation(ctx, rotation)
 	}
 
+	// Load reception settings once at startup when Appwrite is configured.
+	if remoteArtwork != nil {
+		settings, err := remoteArtwork.loadReceptionSettings(context.Background(), guildID)
+		if err != nil {
+			// Log unavailable settings while allowing the rest of startup to continue.
+			log.Printf("Reception settings unavailable: %v", err)
+		} else {
+			log.Printf(
+				"Loaded reception settings: channel=%s category=%s staff_roles=%d",
+				settings.ReceptionChannelID,
+				settings.TicketCategoryID,
+				len(settings.StaffRoleIDs),
+			)
+		}
+	}
+
 	// Read verification settings once at startup and trim surrounding whitespace.
 	verificationPanelURL := strings.TrimSpace(os.Getenv("DISCORD_VERIFICATION_PANEL_URL"))
 	verificationPrompt := strings.TrimSpace(os.Getenv("DISCORD_VERIFICATION_PROMPT"))
@@ -166,6 +182,8 @@ func main() {
 		feedCommandGroup(),
 		// Register administrator commands for the server's saved military units.
 		unitSettingsCommandGroup(),
+		// Register the administrator command for publishing the reception panel.
+		receptionCommandGroup(),
 		// Keep battle access settings under /deepstate.
 		battleGroup,
 		&discordgo.ApplicationCommandOption{
@@ -184,6 +202,12 @@ func main() {
 		store:         remoteArtwork,
 	}
 
+	// Share one reception service across panel commands and ticket-button interactions.
+	reception := &receptionService{
+		guildID: guildID,
+		store:   remoteArtwork,
+	}
+
 	// Register command handlers, including the interactive help browser.
 	session.AddHandler(func(s *discordgo.Session, event *discordgo.InteractionCreate) {
 		// Each handler checks the command path and ignores commands it does not handle.
@@ -192,6 +216,8 @@ func main() {
 		onRoleCommand(s, event, guildID, joinRoles, remoteArtwork)
 		onFeedCommand(s, event, guildID, warEra, remoteArtwork)
 		onUnitSettingsCommand(s, event, guildID, warEra, remoteArtwork)
+		// Route reception commands and button clicks through the shared service.
+		reception.handle(s, event)
 		// Route readiness requests and registered-unit autocomplete through the same instance.
 		readiness.handle(s, event)
 		// Route access settings and reports separately; each handler checks its own subcommand.

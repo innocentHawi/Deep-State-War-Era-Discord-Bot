@@ -96,6 +96,7 @@ func deepStateHelpPage(
 		"battle": "Battle settings",
 		"feed":   "War Era feed",
 		"unit":   "Military units",
+		"reception": "Reception",
 	}
 
 	page := &discordgo.MessageEmbed{
@@ -119,7 +120,8 @@ func deepStateHelpPage(
 			if !admin {
 				continue
 			}
-		case "battle", "feed", "unit":
+		// Reception panel management is available only to administrators.
+		case "battle", "feed", "unit", "reception":
 			if !admin {
 				continue
 			}
