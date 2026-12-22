@@ -17,6 +17,9 @@ type receptionTicket struct {
 	ChannelID string `json:"channel_id"`
 	Status    string `json:"status"`
 	Number    int64  `json:"number"` // Server-specific number assigned from the Appwrite counter.
+	// Optional IDs are stored in the ticket JSON inside value, requiring no new Appwrite columns.
+	ControlMessageID string `json:"control_message_id,omitempty"` // Discord message containing ticket controls.
+	LastActorID      string `json:"last_actor_id,omitempty"`      // User responsible for the last recorded ticket action.
 }
 
 // receptionRequest shares JSON encoding, authentication, and context handling for ticket requests.

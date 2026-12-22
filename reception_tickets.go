@@ -49,6 +49,11 @@ func (r *receptionService) handle(
 		return
 	}
 
+	// Route ticket controls after the shared server/member checks, before panel handling.
+	if r.handleTicketControl(s, event) {
+		return
+	}
+
 	publishPanel := false
 	switch event.Type {
 	// Only the /deepstate reception panel command publishes a panel.
@@ -261,6 +266,19 @@ func (r *receptionService) openTicket(
 		}
 	}
 
+	// A completed deletion allows a fresh reservation without carrying over old channel or control IDs.
+	if ticket.Status == "deleted" {
+		ticket = receptionTicket{
+			GuildID: r.guildID,
+			OwnerID: ownerID,
+			Status:  "reserved",
+		}
+		if err := r.store.saveReceptionTicket(ctx, rowID, ticket); err != nil {
+			return "", err
+		}
+		reserved = true
+	}
+
 	// The topic allows recovery if Discord created a channel before a save failed.
 	marker := "deepstate:reception:" + rowID
 	for _, channel := range channels {
@@ -269,6 +287,19 @@ func (r *receptionService) openTicket(
 		}
 		if channel.Type != discordgo.ChannelTypeGuildText {
 			return "", fmt.Errorf("saved reception channel has the wrong type")
+		}
+
+		// Keep the recovered channel and controls message ID in the current ticket value.
+		ticket.ChannelID = channel.ID
+
+		if err := r.ensureTicketControls(ctx, s, rowID, &ticket); err != nil {
+			return "", err
+		}
+
+		// A panel click must not reopen a closed ticket or override a pending staff action.
+		switch ticket.Status {
+		case "closed", "closing", "reopening", "deleting":
+			return "Your previous ticket is closed or awaiting a staff action. Please ask reception staff to review it.", nil
 		}
 
 		// Reconcile the recovered channel with the saved ticket before numbering or renaming it.
@@ -297,6 +328,11 @@ func (r *receptionService) openTicket(
 			); err != nil {
 				return "", fmt.Errorf("rename reception ticket: %w", err)
 			}
+		}
+
+		// Refresh controls after reconciliation and numbering so the open ticket shows its current state.
+		if err := r.ensureTicketControls(ctx, s, rowID, &ticket); err != nil {
+			return "", err
 		}
 
 		return "Your ticket is <#" + channel.ID + ">.", nil
@@ -398,6 +434,11 @@ func (r *receptionService) openTicket(
 	ticket.Status = "open"
 	if err := r.store.saveReceptionTicket(ctx, rowID, ticket); err != nil {
 		return "", fmt.Errorf("channel %s created but ticket save failed: %w", channel.ID, err)
+	}
+
+	// Persist the controls message for the newly saved channel before sending its welcome.
+	if err := r.ensureTicketControls(ctx, s, rowID, &ticket); err != nil {
+		return "", fmt.Errorf("ticket opened but controls could not be saved: %w", err)
 	}
 
 	// Welcome the applicant, allowing only their user mention to ping.
