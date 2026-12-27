@@ -1,10 +1,10 @@
 # Deep State
 
-Deep State is a Go Discord bot for the Kenyan War Era community. It welcomes members with artwork, posts departure notices, assigns starter roles, provides battle reports, publishes an automatic country-event feed, and provides private military-unit readiness reports.
+Deep State is a Go Discord bot for the Kenyan War Era community. It welcomes members with artwork, posts departure notices, assigns starter roles, provides battle reports, publishes an automatic country-event feed, provides private military-unit readiness reports, and manages reception verification and admission.
 
-**Version 1.6 documentation · 12 December 2026.** Covers [`dev/v1.6` at `a9cd375`](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/commit/a9cd375ebcb5a11f12bdc598021d8e330fe44af3). This update adds a per-server military-unit registry, private officer readiness reports, current HP, and an optional validated skill-point split.
+**Version 1.7 documentation · 27 December 2026.** Based on [`dev/v1.7` at `ee1ea7a`](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/commit/ee1ea7a44156bf8a523fc0ee721484ea86c1e1a7). Adds persistent Reception tickets, reusable ownership verification, embassy admission/revocation/reapplication, and staff-approved Kenyan citizen admission.
 
-## What changed in v1.6
+## Previous update: v1.6
 
 - Administrators register, list, and remove MUs with `/deepstate unit` commands; the staff help menu adds **Military units**.
 - Officers use `/unit readiness` in one configured channel, with MU autocomplete and eight-member roster pages.
@@ -12,6 +12,137 @@ Deep State is a Go Discord bot for the Kenyan War Era community. It welcomes mem
 - Readiness uses a shared two-minute cache per MU and page-local skills readings. Reports stay private.
 - Add `DISCORD_UNIT_OFFICER_ROLE_ID` and `DISCORD_UNIT_CHANNEL_ID`; the registry uses the existing Appwrite `feed-state` table without a new schema change.
 - The equipment/gear view has been removed. Existing country-feed and battle-report features remain available.
+
+## Reception, verification and admission (v1.7)
+
+Deep State now manages its own Reception tickets and account verification. Ownership verification, government eligibility and Discord admission are separate steps. A verified account does not automatically mean that citizen roles or embassy access have been granted.
+
+### Staff command reference
+
+| Command | Access and purpose |
+| --- | --- |
+| `/deepstate reception panel` | Administrator. Publishes the **Open ticket** panel in the configured Reception channel. Repeating the command publishes another panel. |
+| `/deepstate embassy register country:… channel:…` | Administrator. Registers an existing private embassy text channel. Country accepts a full name or code, case-insensitively, or its exact War Era ID. Registration saves the mapping without changing channel permissions. |
+| `/deepstate embassy admit member:…` | Administrator or a configured reception staff role. Explicitly approves a verified foreign applicant for their current country's embassy; government office is not required for this manual approval. |
+| `/deepstate embassy revoke member:…` | Administrator or reception staff. Requests confirmation before revoking the member's saved individual embassy access and saved Diplomat role. |
+| `/deepstate citizen admit member:…` | Administrator or reception staff. Requires a saved ownership-verified account link and a fresh API check confirming current Kenyan citizenship. |
+
+These commands reply privately. Command visibility in Discord is not authorization: runtime checks still apply. Give intended reception staff access to `/deepstate` in Discord Integrations; existing administrator-only media, role, feed and unit settings remain protected. `staff_role_ids` authorizes reception actions; `embassy_staff_role_ids` grants default embassy channel access and does not independently authorize staff commands.
+
+### Private numbered tickets
+
+Applicants click **Open ticket** in Reception. Deep State reserves a persistent per-server, per-applicant record before creating a private channel named `ticket-0001`, `ticket-0002`, and so on. The counter is server-specific and numbering can contain gaps after interrupted operations. The applicant, configured reception staff and the bot receive channel access; Discord administrators retain their normal access.
+
+A repeated click returns the existing ticket. It does not reopen a closed ticket or override a pending staff action. Staff alone can use **Close**, **Reopen** and **Delete**. Close denies the applicant access while keeping the channel for staff. Reopen restores applicant access. Delete is available after closing and requires **Confirm deletion**; it permanently removes the channel and its messages. This feature does not create a transcript archive.
+
+Ticket state, number, channel ID, control-message ID, actor and verification/admission summaries are saved in Appwrite. Close/reopen/delete intent is saved before Discord changes, so an interrupted operation can remain `closing`, `reopening` or `deleting`. Retry the matching staff action after fixing the error. Channel topic markers support recovery after a channel was created but its ID was not saved. An uncertain creation that cannot be recovered requires staff review rather than blindly creating another channel. Do not remove recovery markers during an unresolved operation.
+
+Completed deletion permits a fresh numbered ticket. Verified account links and member admission records are stored separately and survive ticket deletion.
+
+### Applicant verification
+
+1. Open a ticket and click **Link War Era account** in your own current open ticket.
+2. Enter your War Era username or `https://app.warera.io/user/<player-id>` profile link. A raw 24-character hexadecimal player ID is also accepted. When searching by username, choose the correct player; entries include player IDs to distinguish similar names.
+3. Choose a company you own. Use **Next company page** if needed. Deep State checks the company's current owner and issues a temporary `DS-…` name.
+4. Rename the selected company to exactly that name, then press **Verify** before the displayed deadline. Selections and challenges expire after 30 minutes; expired or replaced controls require starting again from **Link War Era account**.
+5. Deep State rechecks company ownership and the exact company name, refreshes the player profile, and saves the verified account link. After success, restore the company's original name.
+
+No owned company means staff review, not completed ownership verification. The staff admission commands do not bypass the requirement for a saved verified ownership link. Link conflicts are referred to staff instead of overwriting an existing account association. Account links are server-specific; the table's unique indexes enforce one Discord member and one War Era player per link within that server.
+
+Returning applicants reuse the saved verified link instead of repeating the company challenge. Deep State loads their current player profile and checks current citizenship and government eligibility again. The link's saved username/country fields are historical snapshots; current admission uses the freshly fetched profile.
+
+### Government eligibility and embassy admission
+
+Automatic foreign embassy admission recognizes presidents, vice presidents, ministers, advisors and congress members. Custom office titles are shown alongside the recognized office. The API must return a matching country and complete appointed-official and congress rosters; missing or failed checks stay pending. No office found produces staff review rather than automatic admission. Kenyan players follow staff citizen approval and do not need foreign government office.
+
+An eligible foreign applicant uses the registered embassy for their current country, or Deep State creates one automatically in `embassy_category_id`. New channels use a country flag and styled country name. They deny `@everyone` visibility and allow the bot plus configured `embassy_staff_role_ids`. The existing shared `diplomat_role_id` is assigned; the bot does not create a new shared Diplomat role or a country guest role.
+
+Delegates receive individual **View Channel**, **Send Messages** and **Read Message History** access to their country's channel. Shared Diplomat and Unverified roles must not explicitly allow embassy visibility. Existing embassy-specific guest roles and unrelated overrides are permitted and are preserved. Registering a channel validates that it is a text channel in the configured server/category with an explicit `@everyone` visibility deny. Staff remain responsible for reviewing effective access, especially administrator permissions.
+
+Admission saves its intended channel and role, grants individual channel access and saves progress, assigns Diplomat and saves progress, then removes Unverified. Only after these steps succeed is admission saved as `admitted`. Failures can leave some permissions applied; a pending result must not be described as completed or rolled back. Automatic applicants can submit the linked account form again; staff-approved attempts can retry `/deepstate embassy admit member:…`.
+
+### Revocation, reapplication and staff recovery
+
+Revocation confirmation includes the admission revision. A changed admission invalidates an old confirmation; run the revoke command again. Confirmed revocation first saves `revoking`, then explicitly denies the member's embassy participation permissions, saves progress, removes the saved Diplomat role, and saves `revoked` with the latest revocation snapshot. It preserves unrelated permission bits and does not delete the embassy, remove its guest roles, erase the account link or reassign Unverified. Discord Administrator permission can still override channel denies.
+
+If any step fails, retry `/deepstate embassy revoke member:…` and confirm again. A stored `revoking` state blocks automatic and manual re-admission until revocation finishes, including when Discord changes succeeded but the final save did not. Do not clear the state to bypass this safeguard.
+
+After completed revocation, the applicant opens or reuses an open ticket and submits **Link War Era account** again. Deep State restores the verified link, refreshes current citizenship and checks government office. A fresh positive foreign eligibility result, no older than two minutes and with resolved country and office details, permits automatic reapplication to the same country or the applicant's new current country. Freshness is checked again before granting. Stale, future-dated, incomplete, pending or ineligible results do not authorize automatic reapplication. The latest completed revocation is retained; a fresh automatic application does not inherit an earlier staff-approval label.
+
+A member whose saved admission is still active in a different country must have that admission revoked before admission to another embassy. Manual staff approval may admit a verified foreign applicant without office, but still refreshes citizenship and resolves the current country. Saved server/member/player mismatches and changed admission role/channel identities require staff review.
+
+### Kenyan citizen approval and welcome delivery
+
+Reception staff run `/deepstate citizen admit member:…` after ownership verification. Every attempt checks the saved link, fetches the matching current player profile, requires current Kenyan in-game citizenship and confirms a human member of this Discord server. Government office is not required. An existing embassy admission must be resolved to `revoked` first.
+
+Deep State validates the configured citizen role bundle, Unverified role, bot hierarchy and announcement channel before changing membership. It saves intent, assigns every configured citizen role, saves confirmation of that complete bundle, and only then removes Unverified. It saves completion and refreshes an existing open or closed ticket card when possible. It does not require creating another ticket when the verified link already exists. A ticket refresh or staff-log failure does not undo successfully applied membership changes.
+
+Retry the same citizen command after fixing permissions, configuration or storage errors. Earlier roles may already be present and are safely reapplied. Completed admissions can reconcile the current configured role bundle without another welcome announcement; this does not remove unrelated or previously configured roles. A changed saved Unverified role or mismatched account identity requires staff review.
+
+The first admission snapshots its welcome channel/text. `{mention}` and `{player}` are the supported announcement placeholders; blank text uses the built-in Kenyan welcome. The rendered message must fit within 1,800 bytes. Only the admitted member can be pinged.
+
+Announcement progress is separate from role completion. `pending` means no send intent has been saved. Before contacting Discord, the bot saves `sending`; a confirmed response is saved as `sent` with the message ID. Ordinary retries do not resend `sent` or `sending` announcements. A timeout, lost response, crash after saving send intent, or failure saving the receipt can leave delivery uncertain: the message may have been posted, or may never have been posted. Admission can be complete while announcement delivery is unconfirmed. Check the announcement channel and any returned message ID; reconcile manually before considering a manual welcome. There is no automatic exactly-once delivery guarantee or announcement-resend command.
+
+### Appwrite v1.7 setup
+
+Keep existing storage and tables for artwork quotas, join roles, battle access, feed state and military-unit settings. Add the following private tables to the existing TablesDB database **`deep-state`**. The code addresses these exact table IDs; it does not create tables, columns or indexes. Keep public permissions empty. The shared server API key needs `rows.read` and `rows.write` in addition to existing artwork scopes. All four existing `APPWRITE_*` variables, including `APPWRITE_BUCKET_ID`, remain necessary to initialize the shared client. `WARERA_API_KEY` is required for verification and admission. There are no new v1.7 environment variables; reception configuration lives in Appwrite.
+
+| Table ID | Columns and indexes |
+| --- | --- |
+| `reception-state` | `value`: Varchar/string for JSON, Array off, no default; size 4096 is the working schema size used by bounded embassy/citizen records. Ticket/settings records use the same column and must also fit the chosen capacity. `last_ticket_number`: optional Integer, Array off, used only by the server counter. Leave `value` optional so the counter can omit it, or explicitly supply a harmless JSON value on that row. No custom query index is needed for v1.7 reception reads: records are addressed by row ID. |
+| `account-links` | Required scalar strings `guild_id`, `discord_id`, `player_id`, `username`, `country_id`; required Datetime `verified_at`. Recommended capacities: 20 for Discord IDs, 24 for player/country IDs and a suitably sized username column, such as 255. Add composite **unique** indexes on `(guild_id, discord_id)` and `(guild_id, player_id)` before use. Conflict handling relies on per-server uniqueness; row IDs alone do not prevent one player linking to two members. These are direct columns, not JSON inside `value`. |
+
+Column capacities above are setup guidance; the code contains no schema migration that enforces them. Keep settings and serialized ticket/admission data within the table's configured limits. The embassy-state writer explicitly rejects JSON values over 4096 bytes. Do not add feed-style expiry cleanup to reception/account-link records.
+
+Create two setup rows in `reception-state` for each configured server:
+
+- **`settings-<guildID>`**: set `value` to a JSON string containing the fields below. In the Console, enter JSON text in the string column; when using REST, JSON-encode it as the `value` string.
+- **`counter-<guildID>`**: set `last_ticket_number` to integer `0` for a new installation. The bot increments this existing row atomically; it does not create it. Preserve an existing counter when updating.
+
+| JSON configuration field | Meaning and requirements |
+| --- | --- |
+| `reception_channel_id` | Required Reception text channel for the panel. |
+| `ticket_category_id` | Required category for private tickets. |
+| `staff_role_ids` | Required nonempty array of reception staff roles; excludes `@everyone`. Controls ticket management, manual embassy admission/revocation and citizen approval. |
+| `log_channel_id` | Required staff log text channel. |
+| `embassy_enabled` | Set `true` to enable embassy setup/admission. |
+| `embassy_category_id` | Required embassy category when embassies are enabled. |
+| `diplomat_role_id` | Existing ordinary assignable shared Diplomat role; distinct from Unverified, below the bot and without Administrator. |
+| `unverified_role_id` | Existing ordinary Unverified role below the bot; required by enabled embassy admission and by citizen setup. |
+| `embassy_staff_role_ids` | Nonempty default embassy-access roles when embassies are enabled. Roles must exist and exclude `@everyone` and Diplomat. |
+| `citizen_enabled` | Set `true` to enable staff citizen approval. |
+| `citizen_role_ids` | Array of one to ten configured role entries; ordinary roles below the bot, without Administrator. Excludes Unverified and Diplomat; duplicates are normalized. |
+| `citizen_announcement_channel_id` | Required same-server text channel for enabled citizen admission. |
+| `citizen_announcement_text` | Optional welcome template using `{mention}` and `{player}`. Blank uses the default. |
+
+IDs are strings; arrays contain strings. The settings loader checks 17–20 digit Discord IDs for base and enabled embassy fields. Citizen setup performs its additional checks when the command runs. Settings are loaded for operations, so saved reception configuration changes do not require a restart. The welcome panel URL and other existing environment configuration are still read at startup.
+
+The bot creates stable hashed rows for `reception-ticket` (server/member), `embassy-country` (server/country), `embassy-member` (server/member), and `citizen-member` (server/member) in `reception-state`, plus `account-link` rows in `account-links`. Retain these records across restarts. State saves and Discord operations are not one transaction; saved intent, recovery markers and retry checks reduce duplicate work but are not a distributed lock. Per-member/per-country mutexes apply within one process.
+
+### Discord setup and acceptance checks
+
+Give Deep State effective View Channel, Send Messages, Read Message History and Embed Links in Reception, tickets and staff logs; keep Attach Files for existing artwork features. It needs Manage Channels to create/delete channels, Manage Roles for role assignments and permission-overwrite edits, and a highest role above Diplomat, Unverified and every citizen role it must manage. Confirm Server Members Intent remains enabled. Ensure Unverified can see Reception and use the panel; it must not expose all embassies.
+
+Publish the panel once, copy its message link into `DISCORD_VERIFICATION_PANEL_URL`, and restart to update the welcome button destination. Register any existing embassy channels before testing automatic creation. Startup's Benin template log is a validation preview; it does not create a Benin embassy or prove an admission succeeded.
+
+Validation evidence is deliberately separated:
+
+- **Earlier embassy flows:** reported live Discord testing passed for reusing an existing embassy and creating a new embassy.
+- **Citizen admission:** automated tests were reported passed; the live Discord citizen test remains pending.
+- **Latest reapplication checks:** current source and test coverage were reviewed at this commit. Tests cover fresh versus stale/incomplete proof, same/new-country admission after completed revocation, revocation blocking and retained history. These tests were not rerun for this documentation update because a compatible Go compiler was unavailable. Latest reapplication live testing is not confirmed; do not treat earlier embassy testing as proof of that change.
+
+Before recording latest reapplication checks as passed, run the following in a compatible Go checkout with the live API key unset:
+
+```bash
+env -u WARERA_API_KEY go test -run '^TestEmbassy' -count=1 -v .
+env -u WARERA_API_KEY go test ./...
+env -u WARERA_API_KEY go vet ./...
+```
+
+Then separately exercise completed revocation and linked-account reapplication for the same country and a changed country, plus an interrupted revocation that stays blocked. For citizen live validation, test ownership/citizenship rejection, role failure before Unverified removal, normal approval, ticket refresh and a repeated command without another welcome. Record actual results separately from these acceptance steps.
+
+Source reviewed: [`dev/v1.7` at `ee1ea7a`](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/commit/ee1ea7a44156bf8a523fc0ee721484ea86c1e1a7), especially `reception_tickets.go`, `reception_controls.go`, `reception_verification.go`, `reception_accounts.go`, `reception_settings.go`, `reception_store.go`, `reception_eligibility.go`, `reception_embassy_registry.go`, `reception_embassy_admission.go`, `reception_embassy_staff.go`, `reception_embassy_reapplication.go` and `reception_citizen.go`.
+
 
 ## Features
 
@@ -23,7 +154,8 @@ Deep State is a Go Discord bot for the Kenyan War Era community. It welcomes mem
 | Departure notice | Posts in the configured departure channel when a non-bot member leaves. The default notice names the member without pinging them and includes the remaining member count when available. |
 | Departure artwork | Attaches an animated GIF. If the file is unavailable, the notice goes out as text. |
 | Message templates | Server managers can edit welcome and departure text and count lines from Discord. |
-| Get Verified | The welcome post can send new members to the Ticket Tool panel in Reception. |
+| Get Verified | The welcome post can link to the Deep State Reception panel for private tickets and account verification. |
+| Reception and admission | Private numbered tickets, ownership verification, embassy access and staff-approved Kenyan citizen roles. |
 | Join roles | Assigns configured starter roles to new human members. |
 | Command help | Opens a private staff menu with clickable commands. Citizens use `/battle report` directly. |
 | Battle reports | Publishes battle and active-round snapshots, with optional trends and finish scenarios, for requests from administrators or the selected battle role. |
@@ -48,14 +180,14 @@ Enable **Server Members Intent** in the Discord Developer Portal and install the
 | `DISCORD_LOBBY_CHANNEL_ID` | Yes | Channel that receives welcome posts. |
 | `DISCORD_DEPARTURE_CHANNEL_ID` | No | Channel that receives departure notices. An unset or empty value disables them. Use the lobby ID to post both there. |
 | `DISCORD_DEPARTURE_GIF_PATH` | No | Overrides the departure artwork path. The default is `departure.gif` relative to the working directory. |
-| `DISCORD_VERIFICATION_PANEL_URL` | No | Full link to the Ticket Tool panel message. A blank value hides the verification prompt and button. |
+| `DISCORD_VERIFICATION_PANEL_URL` | No | Full link to the Deep State Reception panel message (or an existing external panel). A blank value hides the verification prompt and button. |
 | `DISCORD_VERIFICATION_PROMPT` | No | Text above the verification button. A blank value uses the built-in Reception prompt. |
-| `WARERA_API_KEY` | For War Era features | War Era API key. Read at startup; used by battle reports, unit registration/readiness, and the country feed. |
+| `WARERA_API_KEY` | For War Era features | War Era API key. Read at startup; used by battle reports, unit registration/readiness, the country feed, and reception verification/admission. |
 | `DISCORD_FEED_CHANNEL_ID` | For the feed | Channel for automatic country-event posts. Unset or empty disables the feed. War Era and Appwrite must also be configured. Read at startup. |
 | `DISCORD_UNIT_OFFICER_ROLE_ID` | For readiness | Exact officer role ID required by `/unit readiness`, including administrator requests. Read at startup. |
 | `DISCORD_UNIT_CHANNEL_ID` | For readiness | Exact channel ID allowed for `/unit readiness`. Read at startup. |
 
-Set the Appwrite and War Era variables from the sections below before launching to use their features. Enter the optional feed channel ID to enable feed polling. The examples below send departures to the test lobby. Use a different channel ID in the departure assignment to test a separate destination. Paste the test Ticket Tool panel message link at the optional prompt to enable Get Verified.
+Set the Appwrite and War Era variables from the sections below before launching to use their features. Enter the optional feed channel ID to enable feed polling. The examples below send departures to the test lobby. Use a different channel ID in the departure assignment to test a separate destination. Paste the test Deep State Reception panel message link at the optional prompt to enable Get Verified.
 
 ### Ubuntu Bash
 
@@ -97,11 +229,11 @@ With a non-bot test account, join and leave the configured server. Check for one
 
 ## Set up Get Verified
 
-1. In Reception, open the menu on the existing Ticket Tool panel message and choose **Copy Message Link**.
-2. Set `DISCORD_VERIFICATION_PANEL_URL` to that full message link and restart the bot. Make sure members awaiting verification can see the destination channel and read the panel.
-3. Join with an unverified test account. In the lobby, click **🎟️ Get Verified**, then use Ticket Tool’s existing button on the panel to open a verification ticket.
+1. Configure the v1.7 Reception tables, settings and Discord permissions described below, then run `/deepstate reception panel` as an administrator.
+2. Copy the published panel's message link into `DISCORD_VERIFICATION_PANEL_URL` and restart the bot. Ensure Unverified members can see Reception and its panel.
+3. With an unverified test account, click **🎟️ Get Verified** in the lobby, then **Open ticket** on the Reception panel. Use **Link War Era account** inside the private ticket.
 
-Deep State adds the prompt and link button to the same welcome post, including artwork and text-only welcomes. Ticket Tool opens the ticket for staff verification.
+The welcome button links to the configured message. Deep State's own panel now manages the ticket flow; an existing external panel URL remains a configurable link destination.
 
 Set `DISCORD_VERIFICATION_PROMPT` to customize the line above the button. The default is:
 
@@ -179,7 +311,7 @@ Media commands require **Administrator**. Replies are private.
 | `/deepstate media add` | Required file attachment. Upload a PNG or GIF up to 5 MiB with the matching extension. |
 | `/deepstate media remove` | Required file_id string. Copy the Appwrite file ID from the list. |
 
-Use #server-administration for staff commands. The bot checks Administrator for media commands and does not enforce a channel ID. Keep `/deepstate` restricted to staff in Discord Integrations. Give Citizen access only to `/battle` in the intended report channel.
+Use #server-administration for staff commands. The bot checks Administrator for media commands and does not enforce a channel ID. Give the intended reception staff access to `/deepstate` in Discord Integrations; individual command checks still enforce their permissions. Give Citizen access only to `/battle` in the intended report channel.
 
 Add and remove share a 10-second per-user cooldown on attempts, held in memory. The daily allowance is six changes per server across both commands and resets at midnight Kenya time (UTC+3). Appwrite stores the date-specific reservations, so restarting one bot process does not reset the daily allowance. Confirmed rejected writes generally release their reservation. A write Appwrite could not confirm can retain its slot.
 
@@ -224,7 +356,7 @@ Citizen reports use `/battle report`. Staff configuration uses `/deepstate`, wit
 
 | Command | Discord default | Bot check |
 | --- | --- | --- |
-| `/deepstate` | Manage Server or Administrator | Text requires Manage Server or Administrator. Artwork, join roles, battle settings, feed administration, and unit registration require Administrator. |
+| `/deepstate` | Manage Server or Administrator | Text requires Manage Server or Administrator. Artwork, join roles, battle settings, feed administration, unit registration, reception panel and embassy registration require Administrator. Admission and revocation allow Administrator or configured reception staff. |
 | `/battle` | Administrator unless a command override allows a role (`default_member_permissions = "0"`) | Reports require the saved battle-access role or Administrator. |
 | `/unit` | Administrator unless a command override allows a role (`default_member_permissions = "0"`) | Requires the configured officer role and exact officer channel. Administrator does not bypass these checks. |
 
@@ -288,7 +420,7 @@ Each report has a shared 25-second deadline. HTTP requests have a 15-second time
 
 Known wording issue. The successful battle access save reply still says reports remain private. That sentence is stale. Authorized reports are public in the request channel. The settings reply itself is private. Correcting the confirmation text remains a code follow-up.
 
-Fix implementation is in [registration](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/a9cd375ebcb5a11f12bdc598021d8e330fe44af3/main.go), [help](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/a9cd375ebcb5a11f12bdc598021d8e330fe44af3/command_help.go), and [commands](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/a9cd375ebcb5a11f12bdc598021d8e330fe44af3/battle_commands.go), [access settings](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/a9cd375ebcb5a11f12bdc598021d8e330fe44af3/battle_access.go), [trend history](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/a9cd375ebcb5a11f12bdc598021d8e330fe44af3/battle_history.go), [round statistics](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/a9cd375ebcb5a11f12bdc598021d8e330fe44af3/battle_round_report.go), [finish scenarios](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/a9cd375ebcb5a11f12bdc598021d8e330fe44af3/battle_round_projection.go), and the [API client](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/a9cd375ebcb5a11f12bdc598021d8e330fe44af3/warera_api.go).
+Fix implementation is in [registration](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/ee1ea7a44156bf8a523fc0ee721484ea86c1e1a7/main.go), [help](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/ee1ea7a44156bf8a523fc0ee721484ea86c1e1a7/command_help.go), and [commands](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/ee1ea7a44156bf8a523fc0ee721484ea86c1e1a7/battle_commands.go), [access settings](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/ee1ea7a44156bf8a523fc0ee721484ea86c1e1a7/battle_access.go), [trend history](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/ee1ea7a44156bf8a523fc0ee721484ea86c1e1a7/battle_history.go), [round statistics](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/ee1ea7a44156bf8a523fc0ee721484ea86c1e1a7/battle_round_report.go), [finish scenarios](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/ee1ea7a44156bf8a523fc0ee721484ea86c1e1a7/battle_round_projection.go), and the [API client](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/ee1ea7a44156bf8a523fc0ee721484ea86c1e1a7/warera_api.go).
 
 ## Military units and officer readiness
 
@@ -404,7 +536,7 @@ The complete readiness operation has a 45-second context deadline. Skills reques
 
 Run `go test ./...` with `WARERA_API_KEY` unset for the repository checks that skip the optional live event test. The manual checks above cover unit permissions, roster data, and cache behavior; the existing `TestKenyaEventsLive` does not test MU readiness.
 
-Source: [MU registry](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/a9cd375ebcb5a11f12bdc598021d8e330fe44af3/unit_registry.go), [readiness and cache](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/a9cd375ebcb5a11f12bdc598021d8e330fe44af3/unit_readiness.go), [War Era MU/profile/skills decoding](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/a9cd375ebcb5a11f12bdc598021d8e330fe44af3/warera_unit.go), and [startup registration](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/a9cd375ebcb5a11f12bdc598021d8e330fe44af3/main.go).
+Source: [MU registry](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/ee1ea7a44156bf8a523fc0ee721484ea86c1e1a7/unit_registry.go), [readiness and cache](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/ee1ea7a44156bf8a523fc0ee721484ea86c1e1a7/unit_readiness.go), [War Era MU/profile/skills decoding](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/ee1ea7a44156bf8a523fc0ee721484ea86c1e1a7/warera_unit.go), and [startup registration](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/ee1ea7a44156bf8a523fc0ee721484ea86c1e1a7/main.go).
 
 ## War Era country-event feed
 
@@ -503,7 +635,7 @@ If sending a post or recording its delivery fails, the country checkpoint does n
 
 If a checkpoint is no longer reachable within 10 pages, resolve the backlog or deliberately re-baseline that country with an understood loss of historical replay. The bot has no reset or backfill slash command. Long downtime can therefore require operator intervention. Delivery records are shared by server, not channel. Changing the destination does not by itself replay events already behind the saved checkpoints. Delivery records apply across channels while retained.
 
-Source files include [feed commands](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/a9cd375ebcb5a11f12bdc598021d8e330fe44af3/feed_commands.go), [polling and saved state](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/a9cd375ebcb5a11f12bdc598021d8e330fe44af3/warera_feed.go), [event retrieval and formatting](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/a9cd375ebcb5a11f12bdc598021d8e330fe44af3/warera_events.go), and [startup wiring](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/a9cd375ebcb5a11f12bdc598021d8e330fe44af3/main.go).
+Source files include [feed commands](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/ee1ea7a44156bf8a523fc0ee721484ea86c1e1a7/feed_commands.go), [polling and saved state](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/ee1ea7a44156bf8a523fc0ee721484ea86c1e1a7/warera_feed.go), [event retrieval and formatting](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/ee1ea7a44156bf8a523fc0ee721484ea86c1e1a7/warera_events.go), and [startup wiring](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/blob/ee1ea7a44156bf8a523fc0ee721484ea86c1e1a7/main.go).
 
 ## Container configuration and checks
 
@@ -514,10 +646,10 @@ For readiness, also set both DISCORD_UNIT_* IDs, configure the officer override 
 Run the image checks from the repository root in Ubuntu Bash or Windows PowerShell with Linux containers.
 
 ```sh
-docker build -t deep-state:v1.6 .
-docker run --rm --entrypoint test deep-state:v1.6 -r /app/welcome.png
-docker run --rm --entrypoint test deep-state:v1.6 -r /app/departure.gif
-docker run --rm --entrypoint test deep-state:v1.6 -w /app
+docker build -t deep-state:v1.7 .
+docker run --rm --entrypoint test deep-state:v1.7 -r /app/welcome.png
+docker run --rm --entrypoint test deep-state:v1.7 -r /app/departure.gif
+docker run --rm --entrypoint test deep-state:v1.7 -w /app
 ```
 
 1. Keep the existing Discord, War Era, and Appwrite variables. Keep DISCORD_FEED_CHANNEL_ID and deep-state/feed-state. Confirm the required value column and add optional Datetime expires_at with no default; preserve existing settings and checkpoints. Confirm rows.read and rows.write, along with the existing artwork scopes. Back up custom message templates.
@@ -548,3 +680,4 @@ Keep custom `messages-{guildID}.json` files backed up or use durable storage for
 - [Appwrite TablesDB API](https://appwrite.io/docs/references/cloud/server-rest/tablesDB)
 
 - [Discord application command permissions](https://docs.discord.com/developers/interactions/application-commands#permissions)
+
