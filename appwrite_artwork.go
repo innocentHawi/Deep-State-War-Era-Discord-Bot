@@ -31,6 +31,8 @@ type appwriteArtwork struct {
 	joinRoleRowsURL       string               // Appwrite rows endpoint for saved join-role settings.
 	battleSettingsRowsURL string               // Appwrite rows endpoint for saved battle settings.
 	feedStateRowsURL      string               // Appwrite rows endpoint for saved feed state.
+	receptionStateRowsURL string               // Appwrite rows endpoint for saved reception state.
+	accountLinksRowsURL   string               // Appwrite rows endpoint for verified Discord-to-War Era account links.
 	mediaWriteMu          sync.Mutex           // Protect the per-user cooldown map from concurrent commands.
 	mediaWriteAfter       map[string]time.Time // Earliest next write attempt for each user.
 }
@@ -79,8 +81,12 @@ func appwriteArtworkFromEnv() (*appwriteArtwork, error) {
 		battleSettingsRowsURL: endpoint + "/tablesdb/deep-state/tables/battle-settings/rows",
 		// Store feed state in its dedicated Appwrite table.
 		feedStateRowsURL: endpoint + "/tablesdb/deep-state/tables/feed-state/rows",
-		projectID:        projectID,
-		apiKey:           apiKey,
+		// Store reception state in its dedicated Appwrite table.
+		receptionStateRowsURL: endpoint + "/tablesdb/deep-state/tables/reception-state/rows",
+		// Keep verified account links in their dedicated table.
+		accountLinksRowsURL: endpoint + "/tablesdb/deep-state/tables/warera-account-links/rows",
+		projectID:           projectID,
+		apiKey:              apiKey,
 		client: &http.Client{
 			// Limit each request to five seconds, including reading its response body.
 			Timeout: 30 * time.Second,

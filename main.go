@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/bwmarrin/discordgo"
 )
@@ -66,6 +67,22 @@ func main() {
 		// Load the initial file IDs, then watch for changes in the background.
 		remoteArtwork.refreshRotation(ctx, rotation)
 		go remoteArtwork.watchRotation(ctx, rotation)
+	}
+
+	// Load reception settings once at startup when Appwrite is configured.
+	if remoteArtwork != nil {
+		settings, err := remoteArtwork.loadReceptionSettings(context.Background(), guildID)
+		if err != nil {
+			// Log unavailable settings while allowing the rest of startup to continue.
+			log.Printf("Reception settings unavailable: %v", err)
+		} else {
+			log.Printf(
+				"Loaded reception settings: channel=%s category=%s staff_roles=%d",
+				settings.ReceptionChannelID,
+				settings.TicketCategoryID,
+				len(settings.StaffRoleIDs),
+			)
+		}
 	}
 
 	// Read verification settings once at startup and trim surrounding whitespace.
@@ -166,6 +183,12 @@ func main() {
 		feedCommandGroup(),
 		// Register administrator commands for the server's saved military units.
 		unitSettingsCommandGroup(),
+		// Register the administrator command for publishing the reception panel.
+		receptionCommandGroup(),
+		// Register administrator commands for existing embassy channel mappings.
+		embassyCommandGroup(),
+		// Register the command for staff-approved citizen admission.
+		citizenCommandGroup(),
 		// Keep battle access settings under /deepstate.
 		battleGroup,
 		&discordgo.ApplicationCommandOption{
@@ -184,6 +207,13 @@ func main() {
 		store:         remoteArtwork,
 	}
 
+	// Share one reception service across panel commands and ticket-button interactions.
+	reception := &receptionService{
+		guildID: guildID,
+		store:   remoteArtwork,
+		api:     warEra, // Share the configured War Era client with reception.
+	}
+
 	// Register command handlers, including the interactive help browser.
 	session.AddHandler(func(s *discordgo.Session, event *discordgo.InteractionCreate) {
 		// Each handler checks the command path and ignores commands it does not handle.
@@ -192,6 +222,8 @@ func main() {
 		onRoleCommand(s, event, guildID, joinRoles, remoteArtwork)
 		onFeedCommand(s, event, guildID, warEra, remoteArtwork)
 		onUnitSettingsCommand(s, event, guildID, warEra, remoteArtwork)
+		// Route reception commands and button clicks through the shared service.
+		reception.handle(s, event)
 		// Route readiness requests and registered-unit autocomplete through the same instance.
 		readiness.handle(s, event)
 		// Route access settings and reports separately; each handler checks its own subcommand.
@@ -210,6 +242,31 @@ func main() {
 			log.Printf("Could not close Discord session: %v", err)
 		}
 	}()
+
+	// Validate and log the Benin embassy template after connecting, without creating a channel.
+	if remoteArtwork != nil {
+		// Share a fifteen-second deadline across settings loading and Discord resource checks.
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		settings, err := remoteArtwork.loadReceptionSettings(ctx, guildID)
+		if err != nil {
+			log.Printf("Could not load embassy template settings: %v", err)
+		} else if settings.EmbassyEnabled {
+			template, err := reception.embassyTemplate(ctx, session, settings, warEraCountry{
+				Name: "Benin",
+				Code: "bj",
+			})
+			if err != nil {
+				log.Printf("Embassy template validation failed: %v", err)
+			} else {
+				log.Printf(
+					"Embassy template ready: name=%s category=%s",
+					template.Name, template.ParentID,
+				)
+			}
+		}
+		// Release the preview context's timer once the check finishes.
+		cancel()
+	}
 
 	// Enable the feed only when a destination channel and both API connections are configured.
 	if feedChannelID := os.Getenv("DISCORD_FEED_CHANNEL_ID"); feedChannelID != "" {
