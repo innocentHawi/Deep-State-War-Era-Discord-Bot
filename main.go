@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/bwmarrin/discordgo"
 )
@@ -184,6 +185,8 @@ func main() {
 		unitSettingsCommandGroup(),
 		// Register the administrator command for publishing the reception panel.
 		receptionCommandGroup(),
+		// Register administrator commands for existing embassy channel mappings.
+		embassyCommandGroup(),
 		// Keep battle access settings under /deepstate.
 		battleGroup,
 		&discordgo.ApplicationCommandOption{
@@ -237,6 +240,31 @@ func main() {
 			log.Printf("Could not close Discord session: %v", err)
 		}
 	}()
+
+	// Validate and log the Benin embassy template after connecting, without creating a channel.
+	if remoteArtwork != nil {
+		// Share a fifteen-second deadline across settings loading and Discord resource checks.
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		settings, err := remoteArtwork.loadReceptionSettings(ctx, guildID)
+		if err != nil {
+			log.Printf("Could not load embassy template settings: %v", err)
+		} else if settings.EmbassyEnabled {
+			template, err := reception.embassyTemplate(ctx, session, settings, warEraCountry{
+				Name: "Benin",
+				Code: "bj",
+			})
+			if err != nil {
+				log.Printf("Embassy template validation failed: %v", err)
+			} else {
+				log.Printf(
+					"Embassy template ready: name=%s category=%s",
+					template.Name, template.ParentID,
+				)
+			}
+		}
+		// Release the preview context's timer once the check finishes.
+		cancel()
+	}
 
 	// Enable the feed only when a destination channel and both API connections are configured.
 	if feedChannelID := os.Getenv("DISCORD_FEED_CHANNEL_ID"); feedChannelID != "" {

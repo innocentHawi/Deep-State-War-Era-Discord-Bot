@@ -16,6 +16,11 @@ type receptionSettings struct {
 	TicketCategoryID   string   `json:"ticket_category_id"`
 	StaffRoleIDs       []string `json:"staff_role_ids"`
 	LogChannelID       string   `json:"log_channel_id"`
+	// Embassy access settings are required and validated only when embassies are enabled.
+	EmbassyEnabled      bool     `json:"embassy_enabled"`
+	EmbassyCategoryID   string   `json:"embassy_category_id"`
+	DiplomatRoleID      string   `json:"diplomat_role_id"`
+	EmbassyStaffRoleIDs []string `json:"embassy_staff_role_ids"`
 }
 
 // loadReceptionSettings reads and validates the server's settings from Appwrite.
@@ -81,6 +86,18 @@ func (a *appwriteArtwork) loadReceptionSettings(
 		settings.LogChannelID,
 	}
 	ids = append(ids, settings.StaffRoleIDs...)
+
+	// Require enabled embassy settings and include their IDs in the shared format validation.
+	if settings.EmbassyEnabled {
+		if settings.EmbassyCategoryID == "" ||
+			settings.DiplomatRoleID == "" ||
+			len(settings.EmbassyStaffRoleIDs) == 0 {
+			return nil, fmt.Errorf("enabled embassies require a category, Diplomat role, and default access roles")
+		}
+
+		ids = append(ids, settings.EmbassyCategoryID, settings.DiplomatRoleID)
+		ids = append(ids, settings.EmbassyStaffRoleIDs...)
+	}
 
 	for _, id := range ids {
 		if !validReceptionDiscordID(id) {

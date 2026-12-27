@@ -90,13 +90,14 @@ func deepStateHelpPage(
 ) *discordgo.InteractionResponseData {
 	// Use readable category labels, falling back to the group's name for new groups.
 	labels := map[string]string{
-		"text":   "Message text",
-		"media":  "Welcome artwork",
-		"roles":  "Join roles",
-		"battle": "Battle settings",
-		"feed":   "War Era feed",
-		"unit":   "Military units",
+		"text":      "Message text",
+		"media":     "Welcome artwork",
+		"roles":     "Join roles",
+		"battle":    "Battle settings",
+		"feed":      "War Era feed",
+		"unit":      "Military units",
 		"reception": "Reception",
+		"embassy":   "Embassies",
 	}
 
 	page := &discordgo.MessageEmbed{
@@ -120,8 +121,8 @@ func deepStateHelpPage(
 			if !admin {
 				continue
 			}
-		// Reception panel management is available only to administrators.
-		case "battle", "feed", "unit", "reception":
+		// Reception panel and embassy management are available only to administrators.
+		case "battle", "feed", "unit", "reception", "embassy":
 			if !admin {
 				continue
 			}

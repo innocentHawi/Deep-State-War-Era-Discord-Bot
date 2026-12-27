@@ -15,6 +15,7 @@ import (
 type receptionEligibility struct {
 	State       string    `json:"state"`
 	CountryName string    `json:"country_name,omitempty"`
+	CountryCode string    `json:"country_code,omitempty"` // Country code used when building the embassy flag and name.
 	Positions   []string  `json:"positions,omitempty"`
 	Reason      string    `json:"reason,omitempty"`
 	CheckedAt   time.Time `json:"checked_at"`
@@ -71,6 +72,7 @@ func (r *receptionService) checkReceptionEligibility(
 	for _, country := range countries {
 		if country.ID == verification.CountryID {
 			result.CountryName = country.Name
+			result.CountryCode = country.Code
 			break
 		}
 	}
@@ -160,7 +162,7 @@ func (api *warEraClient) getReceptionGovernmentPositions(
 		"minOfForeignAffairs": "Minister of Foreign Affairs",
 		"minOfInterior":       "Minister of Interior",
 		"minOfCommunication":  "Minister of Communication",
-		"advisor":            "Government Advisor",
+		"advisor":             "Government Advisor",
 	}
 
 	// Incomplete appointments invalidate the check; matching offices are added without duplicate labels.
@@ -215,13 +217,18 @@ func receptionEligibilityText(verification *receptionVerification) string {
 		for _, position := range result.Positions {
 			positions = append(positions, displayRegisteredUnitName(position))
 		}
-		return fmt.Sprintf(
+		summary := fmt.Sprintf(
 			"**%s** · Eligible for embassy admission.\n"+
 				"Government office · %s\nChecked <t:%d:R>.",
 			country,
 			strings.Join(positions, ", "),
 			result.CheckedAt.Unix(),
 		)
+		// Include completed access or pending progress when automatic admission has been attempted.
+		if verification.Embassy != nil {
+			summary += "\n\n" + receptionEmbassyText(verification.Embassy)
+		}
+		return summary
 
 	case "review":
 		return "**" + country +

@@ -210,3 +210,85 @@ func (a *appwriteArtwork) numberReceptionTicket(
 	ticket.Number = counter.LastTicketNumber
 	return a.saveReceptionTicket(ctx, rowID, *ticket)
 }
+
+// readEmbassyState decodes a record from Reception State's JSON value column.
+// A missing row returns false without an error; other lookup failures remain errors.
+func (a *appwriteArtwork) readEmbassyState(
+	ctx context.Context,
+	rowID string,
+	target any,
+) (bool, error) {
+	res, err := a.receptionRequest(ctx, http.MethodGet, rowID, nil)
+	if err != nil {
+		return false, err
+	}
+	defer res.Body.Close()
+
+	// Distinguish an absent record from a missing table or another 404 response.
+	if res.StatusCode == http.StatusNotFound {
+		var detail struct {
+			Type string `json:"type"`
+		}
+		if err := json.NewDecoder(io.LimitReader(res.Body, 4096)).Decode(&detail); err == nil &&
+			detail.Type == "row_not_found" {
+			return false, nil
+		}
+		return false, fmt.Errorf("embassy storage lookup is unavailable")
+	}
+	if res.StatusCode != http.StatusOK {
+		return false, fmt.Errorf("read embassy state: HTTP %d", res.StatusCode)
+	}
+
+	// Limit the outer response to 64 KiB, then decode its nested value into the caller's target.
+	var row struct {
+		Value string `json:"value"`
+	}
+	if err := json.NewDecoder(io.LimitReader(res.Body, 64<<10)).Decode(&row); err != nil {
+		return false, err
+	}
+	if err := json.Unmarshal([]byte(row.Value), target); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// createOnly reserves a new record and returns false on a creation conflict.
+func (a *appwriteArtwork) writeEmbassyState(
+	ctx context.Context,
+	rowID string,
+	value any,
+	createOnly bool,
+) (bool, error) {
+	// Encode the record as JSON text and enforce the stored value's size limit before sending.
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return false, err
+	}
+	if len(encoded) > 4096 {
+		return false, fmt.Errorf("embassy record exceeds the stored value limit")
+	}
+
+	// PUT saves a record by ID; POST reserves a new row without overwriting a conflict.
+	method := http.MethodPut
+	payload := map[string]any{
+		"data": map[string]string{"value": string(encoded)},
+	}
+	if createOnly {
+		method = http.MethodPost
+		payload["rowId"] = rowID
+	}
+
+	res, err := a.receptionRequest(ctx, method, rowID, payload)
+	if err != nil {
+		return false, err
+	}
+	defer res.Body.Close()
+
+	if createOnly && res.StatusCode == http.StatusConflict {
+		return false, nil
+	}
+	if res.StatusCode != http.StatusOK && res.StatusCode != http.StatusCreated {
+		return false, fmt.Errorf("write embassy state: HTTP %d", res.StatusCode)
+	}
+	return true, nil
+}

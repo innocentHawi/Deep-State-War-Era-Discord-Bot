@@ -30,6 +30,8 @@ type receptionVerification struct {
 	State      string    `json:"state"`
 	// Save admission eligibility alongside the account verification details in the ticket JSON.
 	Eligibility *receptionEligibility `json:"eligibility,omitempty"`
+	// Persist embassy admission progress alongside the eligibility result.
+	Embassy *receptionEmbassyAdmission `json:"embassy,omitempty"`
 	// Save candidate IDs for the current player or company picker so selections survive a restart.
 	CandidateIDs      []string           `json:"candidate_ids,omitempty"`
 	Candidates        []receptionPlayer  `json:"-"`                             // Names are used to build the picker, not persisted in the ticket JSON.
@@ -301,6 +303,8 @@ func (r *receptionService) verifyTicketAccount(
 		}
 		// Check admission against the restored account's freshly loaded citizenship before saving.
 		r.checkReceptionEligibility(ctx, &ticket)
+		// Attempt automatic embassy admission only when the checked account qualifies.
+		r.processReceptionEmbassy(ctx, s, &ticket)
 
 		// Attach the saved ownership proof to this ticket before reporting restoration.
 		if err := r.store.saveReceptionTicket(ctx, rowID, ticket); err != nil {
@@ -372,6 +376,8 @@ func (r *receptionService) verifyTicketAccount(
 
 	// Check admission only when ownership is verified; picker and challenge states are skipped.
 	r.checkReceptionEligibility(ctx, &ticket)
+	// Attempt automatic embassy admission only when the checked account qualifies.
+	r.processReceptionEmbassy(ctx, s, &ticket)
 
 	// Save progress before showing a challenge or reporting completion to the applicant.
 	if err := r.store.saveReceptionTicket(ctx, rowID, ticket); err != nil {

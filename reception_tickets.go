@@ -50,6 +50,11 @@ func (r *receptionService) handle(
 		return
 	}
 
+	// Route embassy registration after the shared server/member checks.
+	if r.handleEmbassyRegistration(s, event) {
+		return
+	}
+
 	// Route verification buttons and modal submissions before ticket controls or panel handling.
 	if r.handleVerification(s, event) {
 		return
