@@ -26,6 +26,11 @@ type receptionEmbassyAdmission struct {
 	Revision   int64  `json:"revision,omitempty"`
 	ApprovedBy string `json:"approved_by,omitempty"`
 	RevokedBy  string `json:"revoked_by,omitempty"`
+	// Reapplication is valid only for the current checked request.
+	Reapplication bool `json:"-"`
+
+	// Persist only the latest completed revocation as bounded history.
+	LastRevocation *receptionEmbassyRevocation `json:"last_revocation,omitempty"`
 }
 
 // processReceptionEmbassy attempts automatic admission only for verified, eligible foreign applicants.
@@ -74,8 +79,8 @@ func (r *receptionService) processReceptionEmbassy(
 
 		verification.Embassy = &previous
 
-		// Automatic verification must not undo a staff revocation or interrupt one in progress.
-		if previous.State == "revoked" || previous.State == "revoking" {
+		// An incomplete revocation must finish before a new application.
+		if previous.State == "revoking" {
 			return
 		}
 	}
@@ -123,6 +128,18 @@ func (r *receptionService) processReceptionEmbassy(
 		return
 	}
 
+	// A completed revocation permits a new automatic application only with a fresh positive check.
+	if found && previous.State == "revoked" {
+		if !freshEmbassyReapplication(
+			verification, time.Now().UTC(),
+		) {
+			verification.Embassy = &previous
+			return
+		}
+
+		admission.Reapplication = true
+	}
+
 	if err := r.grantEmbassyAdmission(ctx, s, settings, ticket, admission); err != nil {
 		admission.State = "pending"
 		admission.Reason = err.Error()
@@ -138,6 +155,16 @@ func (r *receptionService) grantEmbassyAdmission(
 	ticket *receptionTicket,
 	admission *receptionEmbassyAdmission,
 ) error {
+	// Recheck eligibility before any storage or Discord operation.
+	if admission.Reapplication &&
+		!freshEmbassyReapplication(
+			ticket.Verification, time.Now().UTC(),
+		) {
+		return fmt.Errorf(
+			"a fresh positive government check is required before embassy reapplication",
+		)
+	}
+
 	// The server-and-member key lets retries inspect an existing admission instead of replacing its identity.
 	rowID := feedRowID("embassy-member", r.guildID, ticket.OwnerID)
 	var previous receptionEmbassyAdmission
@@ -179,10 +206,8 @@ func (r *receptionService) grantEmbassyAdmission(
 	admission.Revision = embassyAdmissionRevision(
 		previous, *admission, found,
 	)
-	if admission.ApprovedBy == "" {
-		admission.ApprovedBy = previous.ApprovedBy
-	}
-	admission.RevokedBy = previous.RevokedBy
+	// Retain revocation history without treating a fresh automatic application as prior staff approval.
+	retainEmbassyHistory(previous, admission, found)
 	admission.ChannelID = channel.ID
 	admission.RoleID = settings.DiplomatRoleID
 	if _, err := r.store.writeEmbassyState(ctx, rowID, admission, false); err != nil {
@@ -290,7 +315,7 @@ func receptionEmbassyText(admission *receptionEmbassyAdmission) string {
 	case "revoked":
 		return "**Delegate access revoked** · Staff <@" +
 			admission.RevokedBy +
-			">\nStaff approval is required to restore it."
+			">\nSubmit your linked account again to apply. Current citizenship and government office will be checked."
 
 	case "revoking":
 		return "**Revocation incomplete**\nStaff must retry /deepstate embassy revoke. Automatic admission is blocked."

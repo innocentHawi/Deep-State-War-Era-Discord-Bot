@@ -333,7 +333,7 @@ func (r *receptionService) changeEmbassyAccess(
 			"revoked", admission.ChannelID,
 		)
 
-		return "Individual embassy access and Diplomat removed. Automatic verification will keep this revocation in place.", nil, nil
+		return "Individual embassy access and Diplomat removed. The member can submit their linked account again for a fresh eligibility check.", nil, nil
 	}
 
 	if action != "admit" {
@@ -453,7 +453,7 @@ func (r *receptionService) changeEmbassyAccess(
 		">. Diplomat assigned and Unverified removed.", nil, nil
 }
 
-// Explicit staff approval is required to restore revoked access.
+// Revoked access requires explicit staff approval or a fresh validated reapplication; revoking remains blocked.
 func embassyGrantAllowed(
 	previous, next receptionEmbassyAdmission,
 	found bool,
@@ -476,7 +476,8 @@ func embassyGrantAllowed(
 	}
 
 	if previous.State == "revoked" {
-		return next.ApprovedBy != "", nil
+		// Permit explicit staff approval or a reapplication validated for the current request.
+		return next.ApprovedBy != "" || next.Reapplication, nil
 	}
 
 	if previous.CountryID != next.CountryID {
@@ -575,6 +576,8 @@ func finishEmbassyRevocation(
 	admission.DiplomatGranted = false
 	admission.State = "revoked"
 	admission.Reason = ""
+	// Capture this completed revocation before persisting the final state.
+	admission.LastRevocation = embassyRevocationSnapshot(*admission)
 
 	if err := actions.save(); err != nil {
 		return fmt.Errorf(
