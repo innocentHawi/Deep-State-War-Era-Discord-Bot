@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -195,36 +194,63 @@ func (r *receptionService) registerEmbassy(
 	), nil
 }
 
-// validateEmbassyChannel checks the channel location and explicit role-level visibility overrides.
+// validateEmbassyChannel permits embassy-specific guest roles
+// while keeping the embassy private.
 func (r *receptionService) validateEmbassyChannel(
 	settings *receptionSettings,
 	channel *discordgo.Channel,
 ) error {
-	if channel.GuildID != r.guildID ||
+	// Require an existing text channel in this server's configured embassy category.
+	if channel == nil ||
+		channel.GuildID != r.guildID ||
 		channel.Type != discordgo.ChannelTypeGuildText ||
 		channel.ParentID != settings.EmbassyCategoryID {
-		return fmt.Errorf("select a text channel inside the configured embassy category")
+		return fmt.Errorf(
+			"select a text channel inside the configured embassy category",
+		)
 	}
 
-	// Require an explicit @everyone View Channel denial. Member-specific overrides are not inspected here.
 	hidden := false
+
 	for _, overwrite := range channel.PermissionOverwrites {
 		if overwrite.Type != discordgo.PermissionOverwriteTypeRole {
 			continue
 		}
-		if overwrite.ID == r.guildID &&
-			overwrite.Deny&discordgo.PermissionViewChannel != 0 {
-			hidden = true
+
+		canView := overwrite.Allow&
+			discordgo.PermissionViewChannel != 0
+
+		// @everyone must explicitly deny visibility and must not explicitly allow it.
+		if overwrite.ID == r.guildID {
+			if canView {
+				return fmt.Errorf(
+					"everyone must not have View Channel allowed",
+				)
+			}
+			hidden = overwrite.Deny&
+				discordgo.PermissionViewChannel != 0
+			continue
 		}
-		// Any role explicitly granted visibility must belong to the configured default-access list.
-		if overwrite.Allow&discordgo.PermissionViewChannel != 0 &&
-			!slices.Contains(settings.EmbassyStaffRoleIDs, overwrite.ID) {
-			return fmt.Errorf("a role outside the embassy default-access list can view this channel; review its permissions")
+
+		// Shared onboarding roles must not expose an embassy.
+		if canView &&
+			(overwrite.ID == settings.DiplomatRoleID ||
+				overwrite.ID == settings.UnverifiedRoleID) {
+			return fmt.Errorf(
+				"role %s must not have View Channel allowed; use individual embassy access",
+				overwrite.ID,
+			)
 		}
+
+		// Other role and member overrides remain unchanged.
 	}
+
 	if !hidden {
-		return fmt.Errorf("deny everyone View Channel on the embassy")
+		return fmt.Errorf(
+			"deny everyone View Channel on the embassy",
+		)
 	}
+
 	return nil
 }
 

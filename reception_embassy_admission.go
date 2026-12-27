@@ -172,8 +172,30 @@ func (r *receptionService) grantEmbassyAdmission(
 	); err != nil {
 		return fmt.Errorf("channel access granted, but Diplomat role assignment couldn't be confirmed: %w", err)
 	}
-	// Persist full completion after both Discord operations have succeeded.
+	// Save confirmed access and role assignment before removing Unverified.
 	admission.DiplomatGranted = true
+	if _, err := r.store.writeEmbassyState(
+		ctx, rowID, admission, false,
+	); err != nil {
+		return fmt.Errorf(
+			"access and Diplomat granted, but progress couldn't be saved: %w",
+			err,
+		)
+	}
+
+	// Complete onboarding only after both access and Diplomat succeed.
+	if err := s.GuildMemberRoleRemove(
+		r.guildID,
+		ticket.OwnerID,
+		settings.UnverifiedRoleID,
+		discordgo.WithContext(ctx),
+	); err != nil {
+		return fmt.Errorf(
+			"access and Diplomat granted, but Unverified removal couldn't be confirmed: %w",
+			err,
+		)
+	}
+
 	admission.State = "admitted"
 
 	if _, err := r.store.writeEmbassyState(ctx, rowID, admission, false); err != nil {

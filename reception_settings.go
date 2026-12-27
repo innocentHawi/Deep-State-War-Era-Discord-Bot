@@ -20,6 +20,7 @@ type receptionSettings struct {
 	EmbassyEnabled      bool     `json:"embassy_enabled"`
 	EmbassyCategoryID   string   `json:"embassy_category_id"`
 	DiplomatRoleID      string   `json:"diplomat_role_id"`
+	UnverifiedRoleID    string   `json:"unverified_role_id"` // Removed only after embassy access and Diplomat assignment succeed.
 	EmbassyStaffRoleIDs []string `json:"embassy_staff_role_ids"`
 }
 
@@ -89,6 +90,12 @@ func (a *appwriteArtwork) loadReceptionSettings(
 
 	// Require enabled embassy settings and include their IDs in the shared format validation.
 	if settings.EmbassyEnabled {
+		// Require Unverified and include it in the shared Discord ID-format checks.
+		if settings.UnverifiedRoleID == "" {
+			return nil, fmt.Errorf("enabled embassies require the Unverified role")
+		}
+		ids = append(ids, settings.UnverifiedRoleID)
+
 		if settings.EmbassyCategoryID == "" ||
 			settings.DiplomatRoleID == "" ||
 			len(settings.EmbassyStaffRoleIDs) == 0 {

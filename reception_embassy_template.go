@@ -111,6 +111,21 @@ func (r *receptionService) embassyTemplate(
 		return template, fmt.Errorf("move Deep State's role above the Diplomat role")
 	}
 
+	// Unverified must be an ordinary, distinct role below the bot so onboarding can remove it.
+	unverified := roleByID[settings.UnverifiedRoleID]
+	if unverified == nil || unverified.Managed ||
+		unverified.ID == r.guildID ||
+		unverified.ID == diplomat.ID {
+		return template, fmt.Errorf(
+			"configure an ordinary Unverified role distinct from Diplomat",
+		)
+	}
+	if unverified.Position >= highest {
+		return template, fmt.Errorf(
+			"move Deep State's role above the Unverified role",
+		)
+	}
+
 	access := int64(discordgo.PermissionViewChannel |
 		discordgo.PermissionSendMessages |
 		discordgo.PermissionReadMessageHistory)
