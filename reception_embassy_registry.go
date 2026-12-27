@@ -18,12 +18,12 @@ type receptionEmbassy struct {
 	ChannelID string `json:"channel_id"`
 }
 
-// embassyCommandGroup defines /deepstate embassy register for mapping an existing text channel.
+// embassyCommandGroup defines registration and member-access commands under /deepstate embassy.
 func embassyCommandGroup() *discordgo.ApplicationCommandOption {
 	return &discordgo.ApplicationCommandOption{
 		Type:        discordgo.ApplicationCommandOptionSubCommandGroup,
 		Name:        "embassy",
-		Description: "Manage embassy channel mappings",
+		Description: "Manage embassy channels and delegate access",
 		Options: []*discordgo.ApplicationCommandOption{
 			{
 				Type:        discordgo.ApplicationCommandOptionSubCommand,
@@ -37,14 +37,25 @@ func embassyCommandGroup() *discordgo.ApplicationCommandOption {
 						Required:    true,
 					},
 					{
-						Type:         discordgo.ApplicationCommandOptionChannel,
-						Name:         "channel",
-						Description:  "Existing embassy channel",
-						Required:     true,
-						ChannelTypes: []discordgo.ChannelType{discordgo.ChannelTypeGuildText},
+						Type:        discordgo.ApplicationCommandOptionChannel,
+						Name:        "channel",
+						Description: "Existing embassy channel",
+						Required:    true,
+						ChannelTypes: []discordgo.ChannelType{
+							discordgo.ChannelTypeGuildText,
+						},
 					},
 				},
 			},
+			// Reuse the required member option for explicit staff approval and revocation.
+			embassyMemberCommand(
+				"admit",
+				"Approve embassy access for a verified foreign player",
+			),
+			embassyMemberCommand(
+				"revoke",
+				"Revoke a member's saved embassy admission",
+			),
 		},
 	}
 }

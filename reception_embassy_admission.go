@@ -22,6 +22,10 @@ type receptionEmbassyAdmission struct {
 	AccessGranted   bool   `json:"access_granted"`
 	DiplomatGranted bool   `json:"diplomat_granted"`
 	Reason          string `json:"reason,omitempty"`
+	// Revisions invalidate stale confirmations; actor IDs preserve staff approval and revocation history.
+	Revision   int64  `json:"revision,omitempty"`
+	ApprovedBy string `json:"approved_by,omitempty"`
+	RevokedBy  string `json:"revoked_by,omitempty"`
 }
 
 // processReceptionEmbassy attempts automatic admission only for verified, eligible foreign applicants.
@@ -31,11 +35,52 @@ func (r *receptionService) processReceptionEmbassy(
 	s *discordgo.Session,
 	ticket *receptionTicket,
 ) {
-	// Require completed ownership verification, a positive eligibility result, and non-Kenyan citizenship.
+	// Require verified ownership and storage before looking up prior admission decisions.
 	verification := ticket.Verification
-	if verification == nil || verification.State != "verified" ||
+	if verification == nil ||
+		verification.State != "verified" ||
 		verification.VerifiedAt.IsZero() ||
-		verification.Eligibility == nil ||
+		r.store == nil {
+		return
+	}
+
+	// Restore saved status even when the player no longer holds government office.
+	var previous receptionEmbassyAdmission
+	found, err := r.store.readEmbassyState(
+		ctx,
+		feedRowID("embassy-member", r.guildID, ticket.OwnerID),
+		&previous,
+	)
+	if err != nil {
+		verification.Embassy = &receptionEmbassyAdmission{
+			State:  "pending",
+			Reason: "Saved embassy status couldn't be checked. Retry shortly.",
+		}
+		log.Printf("Embassy status lookup failed: %v", err)
+		return
+	}
+
+	if found {
+		// Never attach an admission belonging to a different server, member, or player.
+		if previous.GuildID != r.guildID ||
+			previous.OwnerID != ticket.OwnerID ||
+			previous.PlayerID != verification.PlayerID {
+			verification.Embassy = &receptionEmbassyAdmission{
+				State:  "pending",
+				Reason: "Saved embassy ownership needs staff review.",
+			}
+			return
+		}
+
+		verification.Embassy = &previous
+
+		// Automatic verification must not undo a staff revocation or interrupt one in progress.
+		if previous.State == "revoked" || previous.State == "revoking" {
+			return
+		}
+	}
+
+	if verification.Eligibility == nil ||
 		verification.Eligibility.State != "eligible" ||
 		verification.CountryID == kenyaFeedCountryID {
 		return
@@ -100,18 +145,16 @@ func (r *receptionService) grantEmbassyAdmission(
 	if err != nil {
 		return err
 	}
-	// Account, country, and role changes require staff review rather than automatic reassignment.
-	if found {
-		if previous.GuildID != r.guildID || previous.OwnerID != ticket.OwnerID ||
-			previous.PlayerID != admission.PlayerID {
-			return fmt.Errorf("the saved admission has different account details; staff review is required")
-		}
-		if previous.CountryID != admission.CountryID {
-			return fmt.Errorf("a previous admission belongs to another country; staff review is required")
-		}
-		if previous.RoleID != "" && previous.RoleID != settings.DiplomatRoleID {
-			return fmt.Errorf("the Diplomat role changed; staff review is required")
-		}
+	// Use the shared grant rules so automatic attempts preserve revocations and staff approval is explicit.
+	allowed, err := embassyGrantAllowed(
+		previous, *admission, found, settings.DiplomatRoleID,
+	)
+	if err != nil {
+		return err
+	}
+	if !allowed {
+		*admission = previous
+		return nil
 	}
 
 	// Reuse or create the country embassy using the freshly checked country name and code.
@@ -124,11 +167,22 @@ func (r *receptionService) grantEmbassyAdmission(
 	if err != nil {
 		return err
 	}
-	if found && previous.ChannelID != "" && previous.ChannelID != channel.ID {
+	if found &&
+		previous.State != "revoked" &&
+		previous.ChannelID != "" &&
+		previous.ChannelID != channel.ID {
 		return fmt.Errorf("the embassy channel changed; staff review is required")
 	}
 
 	// Save the intended channel and role before making Discord access changes.
+	// Advance the revision when required and retain the recorded staff actors across refreshes.
+	admission.Revision = embassyAdmissionRevision(
+		previous, *admission, found,
+	)
+	if admission.ApprovedBy == "" {
+		admission.ApprovedBy = previous.ApprovedBy
+	}
+	admission.RevokedBy = previous.RevokedBy
 	admission.ChannelID = channel.ID
 	admission.RoleID = settings.DiplomatRoleID
 	if _, err := r.store.writeEmbassyState(ctx, rowID, admission, false); err != nil {
@@ -202,8 +256,9 @@ func (r *receptionService) grantEmbassyAdmission(
 		return fmt.Errorf("access and role granted, but completion couldn't be saved: %w", err)
 	}
 
-	// Log newly completed admissions without repeating the log on a previously admitted retry.
-	if !found || previous.State != "admitted" {
+	// Log new automatic admissions only; staff actions write their own actor-aware log.
+	if admission.ApprovedBy == "" &&
+		(!found || previous.State != "admitted") {
 		if _, err := s.ChannelMessageSendComplex(settings.LogChannelID, &discordgo.MessageSend{
 			Content: fmt.Sprintf(
 				"Embassy admission · <@%s> · %s · <#%s>",
@@ -219,20 +274,43 @@ func (r *receptionService) grantEmbassyAdmission(
 	return nil
 }
 
-// receptionEmbassyText formats a completed admission or the confirmed progress and retry guidance.
+// receptionEmbassyText describes saved access, staff decisions, or partial progress with the appropriate retry path.
 func receptionEmbassyText(admission *receptionEmbassyAdmission) string {
-	if admission.State == "admitted" {
-		return "**Embassy access granted** · <#" + admission.ChannelID +
-			">\nDiplomat role assigned."
+	switch admission.State {
+	case "admitted":
+		text := "**Embassy access granted** · <#" +
+			admission.ChannelID +
+			">\nDiplomat assigned · Unverified removed."
+
+		if admission.ApprovedBy != "" {
+			text += "\nStaff approval · <@" + admission.ApprovedBy + ">"
+		}
+		return text
+
+	case "revoked":
+		return "**Delegate access revoked** · Staff <@" +
+			admission.RevokedBy +
+			">\nStaff approval is required to restore it."
+
+	case "revoking":
+		return "**Revocation incomplete**\nStaff must retry /deepstate embassy revoke. Automatic admission is blocked."
 	}
 
+	// Report confirmed steps without implying that a pending admission completed.
 	progress := "**Embassy admission pending**"
+
 	if admission.AccessGranted {
 		progress += "\nChannel access confirmed."
 	}
 	if admission.DiplomatGranted {
 		progress += "\nDiplomat role confirmed."
 	}
+
+	if admission.ApprovedBy != "" {
+		return progress + "\n" + admission.Reason +
+			"\nStaff can retry /deepstate embassy admit."
+	}
+
 	return progress + "\n" + admission.Reason +
 		"\nSubmit the account form again to retry."
 }

@@ -50,6 +50,16 @@ func (r *receptionService) handle(
 		return
 	}
 
+	// Route citizen admission after the shared server/member checks and before embassy registration.
+	if r.handleCitizenAdmission(s, event) {
+		return
+	}
+
+	// Route embassy staff commands and confirmation buttons before embassy registration.
+	if r.handleEmbassyStaff(s, event) {
+		return
+	}
+
 	// Route embassy registration after the shared server/member checks.
 	if r.handleEmbassyRegistration(s, event) {
 		return

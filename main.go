@@ -187,6 +187,8 @@ func main() {
 		receptionCommandGroup(),
 		// Register administrator commands for existing embassy channel mappings.
 		embassyCommandGroup(),
+		// Register the command for staff-approved citizen admission.
+		citizenCommandGroup(),
 		// Keep battle access settings under /deepstate.
 		battleGroup,
 		&discordgo.ApplicationCommandOption{

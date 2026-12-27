@@ -199,8 +199,8 @@ func receptionOfficeLabel(title, customTitle string) string {
 	return title + " (" + customTitle + ")"
 }
 
-// receptionEligibilityText formats the saved result for applicants and staff without triggering a fresh lookup.
-func receptionEligibilityText(verification *receptionVerification) string {
+// receptionGovernmentEligibilityText formats the saved government result without a fresh lookup.
+func receptionGovernmentEligibilityText(verification *receptionVerification) string {
 	if verification == nil || verification.Eligibility == nil {
 		return "Government eligibility is awaiting a check."
 	}
@@ -224,10 +224,6 @@ func receptionEligibilityText(verification *receptionVerification) string {
 			strings.Join(positions, ", "),
 			result.CheckedAt.Unix(),
 		)
-		// Include completed access or pending progress when automatic admission has been attempted.
-		if verification.Embassy != nil {
-			summary += "\n\n" + receptionEmbassyText(verification.Embassy)
-		}
 		return summary
 
 	case "review":
@@ -237,6 +233,17 @@ func receptionEligibilityText(verification *receptionVerification) string {
 	default:
 		return "**Eligibility pending** · " + result.Reason
 	}
+}
+
+// receptionEligibilityText includes saved embassy decisions regardless of the current government result.
+func receptionEligibilityText(verification *receptionVerification) string {
+	text := receptionGovernmentEligibilityText(verification)
+
+	if verification != nil && verification.Embassy != nil {
+		text += "\n\n" + receptionEmbassyText(verification.Embassy)
+	}
+
+	return text
 }
 
 // receptionEligibilityField adds admission information only for tickets with verified ownership.

@@ -98,6 +98,7 @@ func deepStateHelpPage(
 		"unit":      "Military units",
 		"reception": "Reception",
 		"embassy":   "Embassies",
+		"citizen":   "Citizen admission",
 	}
 
 	page := &discordgo.MessageEmbed{

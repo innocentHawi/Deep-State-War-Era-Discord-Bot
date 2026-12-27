@@ -22,6 +22,8 @@ type receptionTicket struct {
 	LastActorID      string `json:"last_actor_id,omitempty"`      // User responsible for the last recorded ticket action.
 	// Store optional verification details inside the existing ticket JSON value.
 	Verification *receptionVerification `json:"verification,omitempty"`
+	// Save a compact citizen-admission result for display on the ticket card.
+	Citizen *receptionCitizenStatus `json:"citizen,omitempty"`
 }
 
 // receptionRequest shares JSON encoding, authentication, and context handling for ticket requests.

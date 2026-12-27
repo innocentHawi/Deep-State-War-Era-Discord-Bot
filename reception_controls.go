@@ -149,6 +149,10 @@ func (r *receptionService) ensureTicketControls(
 	if field := receptionEligibilityField(ticket); field != nil {
 		embeds[0].Fields = append(embeds[0].Fields, field)
 	}
+	// Show citizen-admission progress when a saved result exists for this ticket.
+	if field := receptionCitizenField(ticket); field != nil {
+		embeds[0].Fields = append(embeds[0].Fields, field)
+	}
 	components := receptionTicketControls(ticket.OwnerID, ticket.Status)
 	// Open tickets put the applicant's account-link button before the staff controls.
 	if ticket.Status == "open" {
