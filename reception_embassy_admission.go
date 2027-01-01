@@ -281,6 +281,16 @@ func (r *receptionService) grantEmbassyAdmission(
 		return fmt.Errorf("access and role granted, but completion couldn't be saved: %w", err)
 	}
 
+	// Announce a new embassy only after admission is saved; announcement failures do not undo access.
+	if err := r.announceNewEmbassy(
+		ctx, s, settings, admission, eligibility.CountryName,
+	); err != nil {
+		log.Printf(
+			"Embassy admission completed but creation announcement needs attention: %v",
+			err,
+		)
+	}
+
 	// Log new automatic admissions only; staff actions write their own actor-aware log.
 	if admission.ApprovedBy == "" &&
 		(!found || previous.State != "admitted") {

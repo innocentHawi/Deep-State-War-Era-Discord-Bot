@@ -28,6 +28,10 @@ type receptionVerification struct {
 	ExpiresAt  time.Time `json:"expires_at,omitempty"`
 	VerifiedAt time.Time `json:"verified_at,omitempty"`
 	State      string    `json:"state"`
+	// Retain the chosen verification method and its donation challenge in the ticket JSON.
+	Method          string                      `json:"method,omitempty"`
+	Donation        *receptionDonationChallenge `json:"donation,omitempty"`
+	DonationEnabled bool                        `json:"donation_enabled,omitempty"`
 	// Save admission eligibility alongside the account verification details in the ticket JSON.
 	Eligibility *receptionEligibility `json:"eligibility,omitempty"`
 	// Persist embassy admission progress alongside the eligibility result.
@@ -201,6 +205,7 @@ func (r *receptionService) handleVerification(
 	isComponent := event.Type == discordgo.InteractionMessageComponent &&
 		slices.Contains([]string{
 			"complete", "select", "company", "companies-next",
+			"method-company", "method-donation", "donation-complete",
 		}, action)
 
 	if !isForm && !isComponent {
@@ -344,6 +349,33 @@ func (r *receptionService) verifyTicketAccount(
 		if err := r.selectTicketPlayer(ctx, &ticket, event, parts); err != nil {
 			return "", nil, err
 		}
+	} else if action == "method-company" {
+		// Validate the method picker before fetching the selected player's companies.
+		selection, err := receptionPendingSelection(
+			&ticket, parts, "select-method",
+		)
+		if err != nil {
+			return "", nil, err
+		}
+		player, err := r.api.getReceptionPlayer(ctx, selection.PlayerID)
+		if err != nil {
+			return "", nil, err
+		}
+		if err := r.loadTicketCompanyPage(
+			ctx, &ticket, player, "",
+		); err != nil {
+			return "", nil, err
+		}
+	} else if action == "method-donation" {
+		// Prepare or reuse the saved donation challenge after checking its current settings.
+		if err := r.startTicketDonation(ctx, &ticket, parts); err != nil {
+			return "", nil, err
+		}
+	} else if action == "donation-complete" {
+		// Confirm the donation proof and record the independent account link.
+		if err := r.completeTicketDonation(ctx, &ticket, parts); err != nil {
+			return "", nil, err
+		}
 	} else if action == "company" {
 		// Validate the chosen company and start its ownership challenge.
 		if err := r.selectTicketCompany(ctx, &ticket, event, parts); err != nil {
@@ -390,6 +422,15 @@ func (r *receptionService) verifyTicketAccount(
 	// Explain the saved review state or give the applicant the exact company-rename challenge.
 	verification := ticket.Verification
 	switch verification.State {
+	case "select-method":
+		return "**Account selected · " +
+				displayRegisteredUnitName(verification.Username) +
+				"**\nChoose how to prove this account belongs to you.",
+			verification, nil
+
+	case "donation-challenge":
+		return receptionDonationText(verification), verification, nil
+
 	case "select-player":
 		return "Select your War Era player below. Each entry includes its player ID so you can distinguish similar names.", verification, nil
 	case "select-company":
@@ -401,8 +442,15 @@ func (r *receptionService) verifyTicketAccount(
 	case "citizen-review":
 		return "Your profile reports Kenyan citizenship. Reception staff will handle your application here.", nil, nil
 	case "manual-review":
-		return "Your profile was submitted. Please ask reception staff for help verifying ownership without a company.", nil, nil
+		return "No owned company was found. Use Link War Era account again " +
+				"to choose donation verification if enabled, or ask staff for help.",
+			nil, nil
 	case "verified":
+		// Donation proof has no company-name restoration step.
+		if verification.Method == "donation" {
+			return "Your War Era account ownership is verified through your donation.\n\n" +
+				receptionEligibilityText(verification), nil, nil
+		}
 		// Include the saved admission result alongside successful ownership verification.
 		return "Your War Era account ownership is verified. You can restore your company's original name.\n\n" +
 			receptionEligibilityText(verification), nil, nil
@@ -421,7 +469,7 @@ func (r *receptionService) verifyTicketAccount(
 	}
 }
 
-// beginTicketVerification resolves a player profile or starts a username search, then loads company choices.
+// beginTicketVerification resolves a player profile or starts a username search, then prepares verification methods.
 func (r *receptionService) beginTicketVerification(
 	ctx context.Context,
 	ticket *receptionTicket,
@@ -436,12 +484,13 @@ func (r *receptionService) beginTicketVerification(
 		return r.searchTicketPlayers(ctx, ticket, inputs)
 	}
 
-	// Fetch the selected player before requesting their first company page.
+	// Fetch the selected player before preparing the available ownership-verification methods.
 	player, err := r.api.getReceptionPlayer(ctx, playerID)
 	if err != nil {
 		return err
 	}
-	return r.loadTicketCompanyPage(ctx, ticket, player, "")
+	// Offer enabled methods, retaining the company flow when donation is disabled.
+	return r.prepareVerificationMethods(ctx, ticket, player)
 }
 
 // completeTicketVerification confirms the current challenge through fresh company and player lookups.
@@ -499,6 +548,16 @@ func receptionVerificationField(ticket *receptionTicket) *discordgo.MessageEmbed
 	if verification := ticket.Verification; verification != nil {
 		name := displayRegisteredUnitName(verification.Username)
 		switch verification.State {
+		case "select-method":
+			value = name + " · Awaiting verification method selection."
+
+		case "donation-challenge":
+			// Expired challenges direct applicants to staff if they already donated.
+			value = name + " · Donation ownership check pending."
+			if !time.Now().Before(verification.ExpiresAt) {
+				value = name +
+					" · Donation challenge expired. Contact staff if already paid."
+			}
 		case "select-player":
 			value = "Player search completed · Awaiting applicant selection."
 		case "select-company":
