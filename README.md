@@ -2,7 +2,83 @@
 
 Deep State is a Go Discord bot for the Kenyan War Era community. It welcomes members with artwork, posts departure notices, assigns starter roles, provides battle reports, publishes an automatic country-event feed, provides private military-unit readiness reports, and manages reception verification and admission.
 
-**Version 1.7 documentation · 27 December 2026.** Based on [`dev/v1.7` at `ee1ea7a`](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/commit/ee1ea7a44156bf8a523fc0ee721484ea86c1e1a7). Adds persistent Reception tickets, reusable ownership verification, embassy admission/revocation/reapplication, and staff-approved Kenyan citizen admission.
+**Version 1.7.1 documentation · 1 January 2027.** Based on [`dev/v1.7.1` at `b72165b`](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/commit/b72165bba83ceef256418d2568311744c470acad). Adds optional in-game donation ownership verification and opening announcements for bot-created embassies. Existing reception, citizen, embassy, battle, feed and readiness documentation is retained.
+
+## v1.7.1: donation verification and embassy announcements
+
+This update adds an optional second ownership-verification method and an opening announcement for embassies created by Deep State. Existing staff commands, citizen approval rules and embassy reapplication checks remain in place. Verification proves account ownership; it does not replace citizenship or government eligibility checks.
+
+### Choose an ownership-verification method
+
+After submitting a profile or selecting a player, applicants see **Rename a company** and **Donate to my country** when donation verification is enabled. If it is disabled or its setting is absent, the existing company-selection and rename flow opens directly. Returning applicants with a saved verified link reuse it without either challenge.
+
+For donation verification:
+
+1. Select **Donate to my country**. Wait for Deep State to display the saved challenge before donating.
+2. Donate the exact displayed amount, randomly chosen from **1.01 to 1.99 in-game money**, from the selected player to the named country's treasury using the game's country donation option. The destination is the player's current country when the challenge is issued; it is not always Kenya. This uses War Era currency, not a real-money payment.
+3. Make the donation once, then click **Verify donation** before the displayed 30-minute deadline. A method-selection token also expires after 30 minutes.
+4. If the transaction is not visible yet, retry **Verify donation** while the challenge remains valid. Do not donate again just because a check or save failed. If the challenge expired after donating, contact staff before starting another donation.
+
+Only a transaction with the matching player (`buyerId`), country (`sellerCountryId`), exact amount and `donation` type qualifies. It must have a transaction ID, no individual seller or item code, and a creation time strictly after issuance and no later than expiry. The bot must find and confirm a new proof before the challenge expires. Older donations, rounded amounts and transfers to other recipients do not qualify. Citizenship must still match the challenge country when a new proof is checked.
+
+The API lookup uses `transaction.getPaginatedTransactions`, filtered by player and donation type, with up to three pages of 100 entries. Missing transaction lists, repeated cursors, API failures or an exhausted page bound produce an error rather than assumed verification. Ask staff before another donation when the bot cannot finish checking.
+
+Applicants without a company can use this method when enabled. If neither method can be completed, staff review is required; admission commands still require an independently saved verified account link.
+
+### Saved donation challenges and retries
+
+Before requesting a donation, Deep State checks for an established player link, resolves the country and saves the challenge. An active challenge for the same applicant/player/country is reused. Another applicant cannot take over an active challenge or successful proof. A country change can require a replacement challenge; if a donation has already been made, ask staff before paying another amount.
+
+Successful verification claims the transaction before saving challenge progress and the account link. Identical retries may reuse that claim; a different challenge, applicant or server cannot reuse it within the same Appwrite database. Once successful proof is saved on the challenge, account linking can resume after a storage failure without a new donation, even after the original deadline. If the proof claim succeeded but the challenge-progress save failed, retry promptly; after expiry, staff review can be necessary. Do not assume a failed response means the donation or proof claim was undone.
+
+The existing verified link is then reused on later visits. Citizen approval still fetches current Kenyan citizenship; automatic embassy admission and reapplication still require the appropriate fresh government check.
+
+### Opening announcements for new embassies
+
+Deep State reserves announcement state when creating a new embassy. After embassy access, Diplomat assignment, Unverified removal and admission completion have been saved, it posts an opening embed in that embassy with an `@everyone` mention. The bot needs effective Embed Links, Send Messages and Mention Everyone permissions for the intended result. The mention targets the embassy channel; it does not grant visibility to other server members. The admitted member is shown in the embed; only the `@everyone` mention type is enabled for parsing.
+
+Existing manually registered embassies stay quiet. Reused channels without the bot-created flag do not gain a retroactive opening announcement. Register channels whose history should be retained before applicants verify, so admission uses the saved channel. Registration preserves any existing announcement state rather than resetting it.
+
+The opening belongs to the embassy, not to each delegate. A confirmed `sent` announcement is not repeated on later admissions or restarts. The bot saves `sending` before contacting Discord and saves `sent` plus the message ID after a confirmed response. A stored `sending` or unexpected state requires staff review; it is not automatically resent. A timeout, crash or lost receipt can mean a post exists, or that nothing was delivered. Check the channel and any logged message ID before a manual resend.
+
+An announcement failure does not reverse completed admission. The command may report admission success while the application log says the creation announcement needs attention. An error before send intent is saved can leave `pending` for a later admission retry; it is not a background retry task. Once send intent is saved, uncertain delivery is deliberately not retried automatically.
+
+### Settings and Appwrite changes for v1.7.1
+
+Add these fields inside the existing JSON `value` in **`settings-<guildID>`**, in `deep-state/reception-state`. They are configuration keys, not new table columns or environment variables.
+
+| JSON field | Behavior |
+| --- | --- |
+| `donation_verification_enabled` | Boolean. Set `true` to offer **Donate to my country**. Missing or `false` keeps company verification. Turning it off also blocks completion of donation challenges, so review outstanding applicants before disabling it. |
+| `embassy_announcement_text` | Optional string. Supports `{country}` and `{member}`. Blank uses the built-in opening text. The rendered description must be no more than 3,500 bytes. The `@everyone` message is added separately by the bot. |
+
+Example additional keys to merge into the existing settings JSON:
+
+```json
+"donation_verification_enabled": true,
+"embassy_announcement_text": "**{country} embassy is now open.**\nWelcome, {member}.\nThis channel connects Kenya’s representatives and the {country} delegation."
+```
+
+Preserve every existing required setting. Reception operations reload settings; no restart is needed for these JSON changes. No new table, column, environment variable or API-key scope is introduced. Keep the existing `rows.read`/`rows.write` scopes and both `account-links` unique indexes: `(guild_id, discord_id)` and `(guild_id, player_id)`. The new pre-donation lookup filters account links by guild and player; ensure the latter composite index is available.
+
+New records use the existing `reception-state.value` JSON column: `feedRowID("donation-challenge", guildID, playerID)` for the latest challenge and `feedRowID("donation-proof", "global", transactionID)` for a claimed proof. The country embassy mapping also stores `created_by_bot`, `announcement_state` and `announcement_id`. These are JSON members, not additional columns. The existing 4096-byte writer limit still applies. Expiry is checked by application logic, not an automatic table TTL. Do not feed-cleanup these records or delete proof claims as a routine retry fix.
+
+### Validation and acceptance checks
+
+Reviewed source: `dev/v1.7.1` at `b72165bba83ceef256418d2568311744c470acad`, including the donation matcher, pagination and proof-claim tests, plus announcement save-before-send, restart and uncertain-delivery tests. These tests were reviewed but not executed during this documentation update. Their presence is not a recorded passing run or evidence of live Discord behavior. Earlier v1.7 validation notes remain scoped to those earlier features.
+
+For a compatible Go checkout, run the automated checks with the live API key unset:
+
+```bash
+env -u WARERA_API_KEY go test -run '^(TestDonation|TestEmbassyAnnouncement)' -count=1 -v .
+env -u WARERA_API_KEY go test ./...
+env -u WARERA_API_KEY go vet ./...
+```
+
+Separately confirm the configured server's method picker, exact country donation, delayed transaction retry, expired-challenge help and reuse of an established link. Check that a new embassy announces only after admission, an existing registered embassy remains quiet, and ordinary retries do not repeat the opening. Record actual results without inferring deployment status.
+
+Source: [v1.7.1 commit](https://github.com/innocentHawi/Deep-State-War-Era-Discord-Bot/commit/b72165bba83ceef256418d2568311744c470acad).
+
 
 ## Previous update: v1.6
 
@@ -43,11 +119,11 @@ Completed deletion permits a fresh numbered ticket. Verified account links and m
 
 1. Open a ticket and click **Link War Era account** in your own current open ticket.
 2. Enter your War Era username or `https://app.warera.io/user/<player-id>` profile link. A raw 24-character hexadecimal player ID is also accepted. When searching by username, choose the correct player; entries include player IDs to distinguish similar names.
-3. Choose a company you own. Use **Next company page** if needed. Deep State checks the company's current owner and issues a temporary `DS-…` name.
+3. When the method picker is shown, choose **Rename a company** to follow this company path, or **Donate to my country** as described in the v1.7.1 section. Choose a company you own. Use **Next company page** if needed. Deep State checks the company's current owner and issues a temporary `DS-…` name.
 4. Rename the selected company to exactly that name, then press **Verify** before the displayed deadline. Selections and challenges expire after 30 minutes; expired or replaced controls require starting again from **Link War Era account**.
 5. Deep State rechecks company ownership and the exact company name, refreshes the player profile, and saves the verified account link. After success, restore the company's original name.
 
-No owned company means staff review, not completed ownership verification. The staff admission commands do not bypass the requirement for a saved verified ownership link. Link conflicts are referred to staff instead of overwriting an existing account association. Account links are server-specific; the table's unique indexes enforce one Discord member and one War Era player per link within that server.
+If no owned company is found, start again from **Link War Era account** to choose donation verification when enabled, or ask staff for help. A submitted profile alone is not completed ownership verification. The staff admission commands do not bypass the requirement for a saved verified ownership link. Link conflicts are referred to staff instead of overwriting an existing account association. Account links are server-specific; the table's unique indexes enforce one Discord member and one War Era player per link within that server.
 
 Returning applicants reuse the saved verified link instead of repeating the company challenge. Deep State loads their current player profile and checks current citizenship and government eligibility again. The link's saved username/country fields are historical snapshots; current admission uses the freshly fetched profile.
 
@@ -129,7 +205,7 @@ Validation evidence is deliberately separated:
 
 - **Earlier embassy flows:** reported live Discord testing passed for reusing an existing embassy and creating a new embassy.
 - **Citizen admission:** automated tests were reported passed; the live Discord citizen test remains pending.
-- **Latest reapplication checks:** current source and test coverage were reviewed at this commit. Tests cover fresh versus stale/incomplete proof, same/new-country admission after completed revocation, revocation blocking and retained history. These tests were not rerun for this documentation update because a compatible Go compiler was unavailable. Latest reapplication live testing is not confirmed; do not treat earlier embassy testing as proof of that change.
+- **v1.7 reapplication checks:** source and test coverage were reviewed at `ee1ea7a`. Tests cover fresh versus stale/incomplete proof, same/new-country admission after completed revocation, revocation blocking and retained history. These tests were not rerun for this documentation update because a compatible Go compiler was unavailable. Latest reapplication live testing is not confirmed; do not treat earlier embassy testing as proof of that change.
 
 Before recording latest reapplication checks as passed, run the following in a compatible Go checkout with the live API key unset:
 
@@ -155,7 +231,7 @@ Source reviewed: [`dev/v1.7` at `ee1ea7a`](https://github.com/innocentHawi/Deep-
 | Departure artwork | Attaches an animated GIF. If the file is unavailable, the notice goes out as text. |
 | Message templates | Server managers can edit welcome and departure text and count lines from Discord. |
 | Get Verified | The welcome post can link to the Deep State Reception panel for private tickets and account verification. |
-| Reception and admission | Private numbered tickets, ownership verification, embassy access and staff-approved Kenyan citizen roles. |
+| Reception and admission | Private numbered tickets, company or optional donation ownership checks, embassy access/opening announcements and staff-approved Kenyan citizen roles. |
 | Join roles | Assigns configured starter roles to new human members. |
 | Command help | Opens a private staff menu with clickable commands. Citizens use `/battle report` directly. |
 | Battle reports | Publishes battle and active-round snapshots, with optional trends and finish scenarios, for requests from administrators or the selected battle role. |
@@ -646,10 +722,10 @@ For readiness, also set both DISCORD_UNIT_* IDs, configure the officer override 
 Run the image checks from the repository root in Ubuntu Bash or Windows PowerShell with Linux containers.
 
 ```sh
-docker build -t deep-state:v1.7 .
-docker run --rm --entrypoint test deep-state:v1.7 -r /app/welcome.png
-docker run --rm --entrypoint test deep-state:v1.7 -r /app/departure.gif
-docker run --rm --entrypoint test deep-state:v1.7 -w /app
+docker build -t deep-state:v1.7.1 .
+docker run --rm --entrypoint test deep-state:v1.7.1 -r /app/welcome.png
+docker run --rm --entrypoint test deep-state:v1.7.1 -r /app/departure.gif
+docker run --rm --entrypoint test deep-state:v1.7.1 -w /app
 ```
 
 1. Keep the existing Discord, War Era, and Appwrite variables. Keep DISCORD_FEED_CHANNEL_ID and deep-state/feed-state. Confirm the required value column and add optional Datetime expires_at with no default; preserve existing settings and checkpoints. Confirm rows.read and rows.write, along with the existing artwork scopes. Back up custom message templates.
@@ -680,4 +756,5 @@ Keep custom `messages-{guildID}.json` files backed up or use durable storage for
 - [Appwrite TablesDB API](https://appwrite.io/docs/references/cloud/server-rest/tablesDB)
 
 - [Discord application command permissions](https://docs.discord.com/developers/interactions/application-commands#permissions)
+
 
