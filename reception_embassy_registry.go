@@ -16,6 +16,10 @@ type receptionEmbassy struct {
 	GuildID   string `json:"guild_id"`
 	CountryID string `json:"country_id"`
 	ChannelID string `json:"channel_id"`
+	// Track opening announcements only for channels created by Deep State.
+	CreatedByBot      bool   `json:"created_by_bot,omitempty"`
+	AnnouncementState string `json:"announcement_state,omitempty"`
+	AnnouncementID    string `json:"announcement_id,omitempty"`
 }
 
 // embassyCommandGroup defines registration and member-access commands under /deepstate embassy.
@@ -193,9 +197,11 @@ func (r *receptionService) registerEmbassy(
 		return "", fmt.Errorf("that country already has a different registered embassy")
 	}
 
-	record := receptionEmbassy{
-		GuildID: r.guildID, CountryID: country.ID, ChannelID: channel.ID,
-	}
+	// Preserve announcement state when registering or recovering a channel.
+	record := previous
+	record.GuildID = r.guildID
+	record.CountryID = country.ID
+	record.ChannelID = channel.ID
 	if _, err := r.store.writeEmbassyState(ctx, rowID, record, false); err != nil {
 		return "", err
 	}
@@ -312,6 +318,9 @@ func (r *receptionService) getOrCreateEmbassy(
 			}
 
 			// Reserve with create-only storage before contacting Discord so conflicting requests do not create again.
+			// Reserve the opening announcement with the new channel mapping for later admission.
+			record.CreatedByBot = true
+			record.AnnouncementState = "pending"
 			claimed, err := r.store.writeEmbassyState(ctx, rowID, record, true)
 			if err != nil {
 				return nil, err

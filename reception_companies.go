@@ -210,6 +210,43 @@ func receptionVerificationComponents(
 	}
 
 	switch verification.State {
+	case "select-method":
+		// Bind both method choices to the applicant and current selection token.
+		return []discordgo.MessageComponent{
+			discordgo.ActionsRow{
+				Components: []discordgo.MessageComponent{
+					discordgo.Button{
+						Label: "Rename a company",
+						Style: discordgo.PrimaryButton,
+						CustomID: receptionVerificationPrefix +
+							"method-company:" + ownerID + ":" + verification.Code,
+					},
+					discordgo.Button{
+						Label: "Donate to my country",
+						Style: discordgo.SecondaryButton,
+						CustomID: receptionVerificationPrefix +
+							"method-donation:" + ownerID + ":" + verification.Code,
+						Disabled: !verification.DonationEnabled,
+					},
+				},
+			},
+		}
+
+	case "donation-challenge":
+		// Submit verification for the current saved donation challenge without requesting another donation.
+		return []discordgo.MessageComponent{
+			discordgo.ActionsRow{
+				Components: []discordgo.MessageComponent{
+					discordgo.Button{
+						Label: "Verify donation",
+						Style: discordgo.SuccessButton,
+						CustomID: receptionVerificationPrefix +
+							"donation-complete:" + ownerID + ":" + verification.Code,
+					},
+				},
+			},
+		}
+
 	// The verification button carries the applicant ID and current challenge token.
 	case "challenge":
 		return []discordgo.MessageComponent{
